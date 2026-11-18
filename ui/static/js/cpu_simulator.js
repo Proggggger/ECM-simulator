@@ -2151,6 +2151,25 @@ function renderProgramListing(state) {
         html += '</div>';
     }
     progListing.innerHTML = html;
+
+    // Follow the active line as execution advances. Scroll only the listing
+    // pane itself (never scrollIntoView, which would also move the page).
+    if (listingVisible) {
+        const activeRow = progListing.querySelector(
+            '.plist-row--fetch, .plist-row--stall');
+        if (activeRow) scrollRowIntoPane(progListing, activeRow);
+    }
+}
+
+function scrollRowIntoPane(pane, row) {
+    const cRect = pane.getBoundingClientRect();
+    const rRect = row.getBoundingClientRect();
+    const pad = 8;   // keep a little breathing room at the edges
+    if (rRect.top < cRect.top + pad) {
+        pane.scrollTop -= (cRect.top + pad) - rRect.top;
+    } else if (rRect.bottom > cRect.bottom - pad) {
+        pane.scrollTop += rRect.bottom - (cRect.bottom - pad);
+    }
 }
 
 function highlightHazardRegs(html, hazardRegNames) {
