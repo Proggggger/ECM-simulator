@@ -409,8 +409,9 @@ class RISCVCodeGen(CodeGenBase):
 class RV32ECodeGen(RISCVCodeGen):
     """RV32E: 16 registers, 6 argument registers, no hardware mul/div.
 
-    gp/tp (x3/x4) are unused by the compiler and become extra scratch for the
-    software helpers; the ABI also drops a6/a7.
+    The software helpers keep every scratch register inside x0-x15: t0-t2,
+    s0/s1 and a2-a4 replace the base profile's t3-t6/a2, and the ABI drops
+    a6/a7 (calls pass at most 6 arguments).
     """
     isa_name = "rv32e"
     max_args = 6
