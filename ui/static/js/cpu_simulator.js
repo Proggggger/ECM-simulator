@@ -37,6 +37,8 @@ let memVisibleCount = 21;      // how many addresses to show (odd, so center is 
 let memViewMode = 'dmem';      // 'dmem' or 'imem'
 let memFollow = true;          // auto-center on the address written this cycle
 let memLastWriteByte = null;   // byte address of the most recent write (for the inspector)
+let fullMemOpen = false;       // full-memory modal visible
+let fullMemTab = 'dmem';       // 'dmem' or 'imem' inside the modal
 
 // Detail panel state
 let detailPanelOpen = false;
@@ -133,6 +135,14 @@ const btnModeC     = document.getElementById('btn-mode-c');
 const progListing  = document.getElementById('program-listing');
 const btnMemDmem   = document.getElementById('btn-mem-dmem');
 const btnMemImem   = document.getElementById('btn-mem-imem');
+const btnMemFull   = document.getElementById('btn-mem-full');
+const fullMemOverlay = document.getElementById('fullmem-overlay');
+const fullMemGrid    = document.getElementById('fullmem-grid');
+const fullMemStats   = document.getElementById('fullmem-stats');
+const fullMemNonzero = document.getElementById('fullmem-nonzero');
+const btnFullMemDmem = document.getElementById('btn-fullmem-dmem');
+const btnFullMemImem = document.getElementById('btn-fullmem-imem');
+const btnCloseFullMem= document.getElementById('btn-close-fullmem');
 const detailPanel  = document.getElementById('comp-detail-panel');
 const detailOverlay= document.getElementById('detail-overlay');
 const detailTitle  = document.getElementById('detail-panel-title');
@@ -1009,6 +1019,7 @@ function displayCycle(idx) {
 
     updateRegisters(state);
     updateMemoryView(state);
+    if (fullMemOpen) renderFullMem(state);
     updateCacheView(state);
 
     if (currentModel === 'pipeline') {
@@ -1510,6 +1521,196 @@ function updateDmemView(state) {
         }
     }
 }
+
+// ── Full memory modal ─────────────────────────────────────────────
+// A single compact dump of the whole address space: 8 words per row with
+// a byte-address gutter. Zero words stay dim text (no element), so the DOM
+// cost tracks real memory usage rather than the 64 KB capacity.
+const FULLMEM_WORDS_PER_ROW = 8;
+
+function openFullMem() {
+    fullMemOpen = true;
+    fullMemTab = memViewMode === 'imem' ? 'imem' : 'dmem';
+    syncFullMemTabs();
+    fullMemOverlay.classList.add('active');
+    if (cycleData.length) {
+        renderFullMem(cycleData[currentCycle]);
+    } else {
+        fullMemGrid.textContent = 'Run a simulation to see memory.';
+        fullMemStats.textContent = '';
+    }
+}
+
+function closeFullMem() {
+    fullMemOpen = false;
+    fullMemOverlay.classList.remove('active');
+}
+
+function syncFullMemTabs() {
+    btnFullMemDmem.classList.toggle('mem-tab--active', fullMemTab === 'dmem');
+    btnFullMemImem.classList.toggle('mem-tab--active', fullMemTab === 'imem');
+}
+
+function renderFullMem(state) {
+    if (!fullMemOpen || !state) return;
+    if (fullMemTab === 'imem') renderFullImem(state);
+    else renderFullDmem(state);
+}
+
+function _fmHex8(v) {
+    return ((v >>> 0) & 0xFFFFFFFF).toString(16).padStart(8, '0').toUpperCase();
+}
+
+function _fmAddr(byteAddr) {
+    return '0x' + (byteAddr >>> 0).toString(16).padStart(4, '0').toUpperCase();
+}
+
+// One 8-hex-digit word; returns plain text for zeros so dense dumps stay cheap.
+function _fmWord(hex, val, changed, isWrite, isLast, isActive) {
+    let cls = '';
+    if (val !== 0) cls += 'fm-nz ';
+    if (changed) cls += 'fm-changed ';
+    if (isWrite) cls += 'fm-write ';
+    else if (isActive) cls += 'fm-active ';
+    else if (isLast) cls += 'fm-last ';
+    cls = cls.trim();
+    return cls ? `<span class="${cls}">${hex}</span>` : hex;
+}
+
+function _fmFullRows(size, wordAt, classesAt) {
+    const lines = [];
+    for (let base = 0; base < size; base += FULLMEM_WORDS_PER_ROW) {
+        const cells = [];
+        for (let i = 0; i < FULLMEM_WORDS_PER_ROW && base + i < size; i++) {
+            const w = base + i;
+            const val = wordAt(w);
+            const c = classesAt(w, val);
+            cells.push(_fmWord(_fmHex8(val), val, c.changed, c.write,
+                               c.last, c.active));
+        }
+        while (cells.length < FULLMEM_WORDS_PER_ROW) cells.push('        ');
+        lines.push(`<span class="fm-addr">${_fmAddr(base * 4)}</span>  `
+            + cells.join(' '));
+    }
+    return lines;
+}
+
+function renderFullDmem(state) {
+    const dmem = state['dmem'];
+    if (!dmem || !dmem.memory) {
+        fullMemGrid.textContent = 'No memory data';
+        fullMemStats.textContent = '';
+        return;
+    }
+    const size = dmem.size || dmem.memory.length;
+    const prev = currentCycle > 0
+        ? (cycleData[currentCycle - 1] || {})['dmem'] : null;
+    const writeWord = dmem.wen && dmem.write_addr !== undefined
+        ? (Number(dmem.write_addr) >> 2) : -1;
+    const lastWord = memLastWriteByte != null ? (memLastWriteByte >> 2) : -1;
+    const wordAt = (w) => dmemWordAt(dmem, w);
+
+    let nonzero = 0;
+    const lines = [];
+    if (fullMemNonzero.checked) {
+        // One word per line: address -> value lookup, maximally compact.
+        for (let w = 0; w < size; w++) {
+            const val = wordAt(w);
+            if (!val) continue;
+            nonzero++;
+            const changed = prev ? dmemWordAt(prev, w) !== val : false;
+            lines.push(`<span class="fm-addr">${_fmAddr(w * 4)}</span>  `
+                + _fmWord(_fmHex8(val), val, changed, w === writeWord,
+                          w === lastWord, false));
+        }
+        if (!lines.length) {
+            fullMemGrid.innerHTML = '<span class="fm-gap">(all words zero)</span>';
+        } else {
+            fullMemGrid.innerHTML = lines.join('\n');
+        }
+    } else {
+        const rows = _fmFullRows(size, wordAt, (w, val) => {
+            if (val) nonzero++;
+            return {
+                changed: prev ? dmemWordAt(prev, w) !== val : false,
+                write: w === writeWord,
+                last: w === lastWord,
+                active: false,
+            };
+        });
+        fullMemGrid.innerHTML = rows.join('\n');
+    }
+
+    const kb = (size * 4 / 1024).toFixed(0);
+    let stats = `${size.toLocaleString()} words · ${kb} KB · `
+        + `${nonzero.toLocaleString()} non-zero`;
+    if (dmem.wen && dmem.write_addr !== undefined) {
+        stats += ` · writing 0x${(Number(dmem.write_addr) >>> 0).toString(16)
+            .padStart(4, '0').toUpperCase()}`;
+    }
+    fullMemStats.textContent = stats;
+}
+
+function renderFullImem(state) {
+    const imem = state['imem'];
+    const fetchPC = state['fetch'] && state['fetch'].pc !== undefined
+        ? _pcToNum(state['fetch'].pc) : -1;
+    const fetchWord = fetchPC >= 0 ? (fetchPC >> 2) : -1;
+
+    if (imem && imem.program) {
+        const prog = imem.program;
+        const lines = _fmFullRows(prog.length,
+            (w) => prog[w] || 0,
+            (w, val) => ({
+                changed: false, write: false, last: false,
+                active: w === fetchWord,
+            }));
+        fullMemGrid.innerHTML = lines.length
+            ? lines.join('\n')
+            : '<span class="fm-gap">(empty program)</span>';
+        fullMemStats.textContent = `${prog.length} words`;
+    } else if (imem && imem.program_bytes) {
+        const prog = imem.program_bytes;
+        const numWords = Math.ceil(prog.length / 4);
+        const lines = _fmFullRows(numWords, (w) => {
+            let val = 0;
+            for (let b = 0; b < 4; b++) {
+                const idx = w * 4 + b;
+                if (idx < prog.length) val |= (prog[idx] & 0xFF) << (b * 8);
+            }
+            return val >>> 0;
+        }, (w, val) => ({
+            changed: false, write: false, last: false,
+            active: w === fetchWord,
+        }));
+        fullMemGrid.innerHTML = lines.length
+            ? lines.join('\n')
+            : '<span class="fm-gap">(empty program)</span>';
+        fullMemStats.textContent = `${prog.length} bytes`;
+    } else {
+        fullMemGrid.textContent = 'No instruction memory data';
+        fullMemStats.textContent = '';
+    }
+}
+
+btnMemFull.addEventListener('click', openFullMem);
+btnCloseFullMem.addEventListener('click', closeFullMem);
+fullMemOverlay.addEventListener('click', (e) => {
+    if (e.target === fullMemOverlay) closeFullMem();
+});
+btnFullMemDmem.addEventListener('click', () => {
+    fullMemTab = 'dmem';
+    syncFullMemTabs();
+    if (cycleData.length) renderFullMem(cycleData[currentCycle]);
+});
+btnFullMemImem.addEventListener('click', () => {
+    fullMemTab = 'imem';
+    syncFullMemTabs();
+    if (cycleData.length) renderFullMem(cycleData[currentCycle]);
+});
+fullMemNonzero.addEventListener('change', () => {
+    if (cycleData.length) renderFullMem(cycleData[currentCycle]);
+});
 
 // ── Component detail panel ────────────────────────────────────────
 btnCloseDetail.addEventListener('click', () => closeDetailPanel());
@@ -2367,6 +2568,10 @@ document.addEventListener('keydown', e => {
     // Close full-screen editor on Escape (even from within textarea)
     if (e.key === 'Escape' && fsOverlay.classList.contains('active')) {
         closeFullscreenEditor(false);
+        return;
+    }
+    if (e.key === 'Escape' && fullMemOverlay.classList.contains('active')) {
+        closeFullMem();
         return;
     }
     if (e.key === 'Escape' && exampleOverlay.classList.contains('active')) {

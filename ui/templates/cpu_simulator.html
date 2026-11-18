@@ -340,6 +340,7 @@
                         <input id="mem-visible-slider" type="range" min="11" max="51" value="21" step="2">
                         <span id="mem-visible-count">21</span>
                     </div>
+                    <button id="btn-mem-full" class="btn btn--sm" title="Open the full memory dump">Expand</button>
                     <button id="btn-copy-mem" class="btn--copy" title="Copy memory to clipboard">Copy</button>
                 </div>
             </div>
@@ -411,6 +412,27 @@
                     <button id="btn-close-compare" class="btn btn--ghost">&times;</button>
                 </div>
                 <div id="compare-modal-content" class="example-modal__body compare-body"></div>
+            </div>
+        </div>
+
+        <!-- Full memory dump: the entire address space in one compact view -->
+        <div id="fullmem-overlay" class="example-overlay">
+            <div class="example-modal fullmem-modal">
+                <div class="example-modal__header">
+                    <h2>Full Memory</h2>
+                    <div class="fullmem-toolbar">
+                        <button id="btn-fullmem-dmem" class="mem-tab mem-tab--active">Data</button>
+                        <button id="btn-fullmem-imem" class="mem-tab">Instructions</button>
+                        <label class="fullmem-opt" title="List only non-zero words (one per line)">
+                            <input type="checkbox" id="fullmem-nonzero"> nonzero only
+                        </label>
+                        <span id="fullmem-stats" class="fullmem-stats"></span>
+                    </div>
+                    <button id="btn-close-fullmem" class="btn btn--ghost">&times;</button>
+                </div>
+                <div class="fullmem-body">
+                    <pre id="fullmem-grid" class="fullmem-grid"></pre>
+                </div>
             </div>
         </div>
     </div>

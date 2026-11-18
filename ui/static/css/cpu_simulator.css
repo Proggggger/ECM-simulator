@@ -1229,6 +1229,57 @@ marker#arrowhead path { fill: var(--text-dim); }
     white-space: nowrap;
 }
 
+/* -- Full memory dump modal ------------------------------------------- */
+.fullmem-modal { width: 920px; max-width: 95vw; }
+.fullmem-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    flex: 1;
+    justify-content: center;
+}
+.fullmem-opt {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.68rem;
+    color: var(--text-muted);
+    cursor: pointer;
+    white-space: nowrap;
+}
+.fullmem-stats {
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    color: var(--text-dim);
+    white-space: nowrap;
+}
+.fullmem-body {
+    flex: 1;
+    overflow: auto;
+    padding: 8px 0 10px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-light) transparent;
+}
+.fullmem-body::-webkit-scrollbar { width: 5px; }
+.fullmem-body::-webkit-scrollbar-thumb { background: var(--border-light); border-radius: 3px; }
+.fullmem-grid {
+    margin: 0;
+    padding: 0 14px;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    line-height: 1.5;
+    color: var(--text-dim);
+    white-space: pre;
+}
+.fm-addr { color: var(--text-muted); user-select: none; }
+.fm-nz { color: var(--teal); font-weight: 600; }
+.fm-changed { background: var(--teal-dim); border-radius: 2px; }
+.fm-write { background: var(--rose-dim); border-radius: 2px; }
+.fm-active { background: var(--amber-dim); border-radius: 2px; }
+.fm-last { outline: 1px solid var(--rose); border-radius: 2px; }
+.fm-gap { color: var(--text-dim); opacity: 0.5; }
+
 /* -- Memory out-of-bounds message ---------------------------------- */
 .mem-oob-msg {
     display: flex;
