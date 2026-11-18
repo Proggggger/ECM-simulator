@@ -38,14 +38,17 @@ instructions, RV32E rejects x16+).
   real encodings, including x86 variable-length byte encoding with automatic
   short/near branch relaxation.
 - **Interactive web UI**: a live SVG block diagram of the datapath plus register
-  and memory views, scrubbable cycle by cycle. A **Program Lab** provides
-  source-level stepping (into / over / out), breakpoints on C lines, a call-stack
-  breadcrumb, and a `print()` console — showing exactly how compiled C flows
-  through the pipeline.
+  and memory views, scrubbable cycle by cycle. The program listing highlights the
+  active line and scrolls to follow it, and a **Full Memory** window dumps the
+  entire address space as a compact hex grid (8 words per row, non-zero / changed
+  / currently-written words marked, optional non-zero-only mode). A **Program
+  Lab** provides source-level stepping (into / over / out), breakpoints on C
+  lines, a call-stack breadcrumb, and a `print()` console — showing exactly how
+  compiled C flows through the pipeline.
 - **Cross-model "Compile & Race"** grid: cycles-to-completion for the same
   program across every ISA and execution model, parity-checked against a
   single-cycle oracle.
-- **~1,600+ test suite** enforcing cross-model correctness — every model's
+- **6,700+ test cases** enforcing cross-model correctness — every model's
   committed register and memory state is validated against the single-cycle
   oracle for every ISA profile.
 
@@ -78,6 +81,12 @@ Open <http://127.0.0.1:5051> for the simulator, or `/lab` for the Program Lab
 - **`sim/components/`** — shared hardware: ALU, branch (+ predictors), fetch,
   memory, regfile, writeback, pipeline registers, OoO (ROB/RS/RAT), superscalar,
   multicycle.
+- **Memory model** — instruction and data memory are separate components with
+  independent address spaces, both starting at byte 0 (Harvard-style): instruction
+  memory is read-only and loaded once from the program, data memory is 64 KB
+  (16,384 word-addressed words). Code can never be read as data or modified, so
+  there is no self-modifying code and no fetch/data aliasing. Real RV32I is von
+  Neumann (one address space); the split is a deliberate teaching simplification.
 - **`sim/isa/<arch>/`** — per-ISA decoder, constants, config, and the six
   execution-model presets. The **decoder is the single hot-swap point** between
   ISAs: every decoder exposes a common superset of control signals, so the
