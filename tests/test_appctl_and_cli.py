@@ -524,7 +524,7 @@ class TestHarnessInProcessBranches:
         presets = harness._build_presets()
         assert not any(k.endswith("/ooo") for k in presets)
         assert "riscv/single_cycle" in presets
-        assert len(presets) == 15                      # 18 - 3 dropped ooo
+        assert len(presets) == 30                      # 36 - 6 dropped ooo
 
     def test_build_presets_skips_modules_without_a_build_function(self, monkeypatch):
         """A preset module that exists but exposes no `build` is skipped
@@ -541,7 +541,7 @@ class TestHarnessInProcessBranches:
         monkeypatch.setattr(harness.importlib, "import_module", stubbed)
         presets = harness._build_presets()
         assert not any(k.endswith("/pipeline") for k in presets)
-        assert len(presets) == 15
+        assert len(presets) == 30                      # 36 - 6 dropped pipeline
 
     def test_build_cpu_forwards_cycle_costs_to_configurable(self):
         """Only the configurable model receives `cycle_costs`

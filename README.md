@@ -9,10 +9,13 @@ becomes machine code and how that code actually executes on hardware. It pairs a
 simulator** and an interactive web UI that renders the datapath, registers, and
 memory **one clock at a time**.
 
-It models **18 configurations**: **3 real ISAs** — RISC-V RV32I, ARM AArch64,
+It models **36 configurations**: **6 ISA profiles** — RISC-V RV32I, RV32E
+(16 registers), RV32IM and RV32EM (hardware multiply/divide), ARM AArch64, and
 x86 IA-32 — × **6 execution models** — single-cycle, multicycle, configurable
 (per-class cycle budgets), 5-stage pipeline, out-of-order Tomasulo, and N-wide
-superscalar. All three ISAs use **real instruction encodings**.
+superscalar. All ISAs use **real instruction encodings**, and the RISC-V
+profiles enforce their own register files and extensions (RV32I rejects M
+instructions, RV32E rejects x16+).
 
 ![Out-of-order (Tomasulo) datapath](OoO_img1.png)
 
@@ -27,8 +30,9 @@ superscalar. All three ISAs use **real instruction encodings**.
   reservation stations, and register renaming; the **superscalar** model is
   N-wide with multi-port memory so independent memory ops scale with lane width.
 - **Retargetable C compiler** (`sim/compiler/`): a from-scratch lexer → parser →
-  AST → per-ISA code generator with **three backends** (RISC-V, ARM, x86) that
-  emit the simulator's own real machine code. Supports functions and recursion,
+  AST → per-ISA code generator with backends for **RISC-V (RV32I/RV32E and
+  their M-enabled variants), ARM, and x86** that emit the simulator's own real
+  machine code. Supports functions and recursion,
   arrays and pointers, globals, and full expression / control-flow lowering.
 - **Real assemblers** (`sim/assembler/`): two-pass per-ISA assemblers producing
   real encodings, including x86 variable-length byte encoding with automatic
@@ -43,7 +47,7 @@ superscalar. All three ISAs use **real instruction encodings**.
   single-cycle oracle.
 - **~1,600+ test suite** enforcing cross-model correctness — every model's
   committed register and memory state is validated against the single-cycle
-  oracle for all three ISAs.
+  oracle for every ISA profile.
 
 ![Superscalar datapath](superScaler_1.png)
 
@@ -76,8 +80,9 @@ Open <http://127.0.0.1:5051> for the simulator, or `/lab` for the Program Lab
   multicycle.
 - **`sim/isa/<arch>/`** — per-ISA decoder, constants, config, and the six
   execution-model presets. The **decoder is the single hot-swap point** between
-  ISAs: all three expose a common superset of control signals, so the execution
-  models never change when the ISA does.
+  ISAs: every decoder exposes a common superset of control signals, so the
+  execution models never change when the ISA does. The RISC-V variants share
+  one parameterized core (register count, zero register, extension set).
 - **`sim/compiler/`** — the Core-C compiler (lexer, parser, AST, per-ISA codegen).
 - **`sim/assembler/`** — per-ISA two-pass assemblers.
 - **`api/app.py`** — the Flask app (routes + preset registry), launched by

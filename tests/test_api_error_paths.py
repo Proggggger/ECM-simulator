@@ -819,7 +819,8 @@ class TestWrongShapeCombinations:
             "source": "int main(){return 1;}", "isa": "mips",
             "models": ["single_cycle"]})
         assert resp.status_code == 200, resp.data[:200]
-        assert sorted(json.loads(resp.data)["isas"]) == ["arm", "riscv", "x86"]
+        assert sorted(json.loads(resp.data)["isas"]) == [
+            "arm", "riscv", "rv32e", "rv32em", "rv32im", "x86"]
 
     def test_compare_empty_models_list_yields_empty_grid(self, client):
         resp = client.post("/compare", json={

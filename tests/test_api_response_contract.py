@@ -10,7 +10,7 @@ This file pins, for every route:
   * the exact top-level key set and each value's type
   * /simulate  — every cycle snapshot carries `_cycle` plus the component keys
                  the UI reads (regfile.registers, dmem.memory/memory_hi/
-                 write_addr, fetch.pc, imem.*), across ALL 18 presets
+                 write_addr, fetch.pc, imem.*), across ALL 36 presets
   * /topology  — {nodes, edges, model}; node.id/label/category/ports and
                  edge.from/edge.to in the "component.port" form
                  layout_engine.js splits on '.'
@@ -36,15 +36,19 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import api.app as appmod
 from api.app import app, PRESETS, ISA_CONFIGS, PREDICTOR_CLASSES
 
-ISAS = ("riscv", "arm", "x86")
+ISAS = ("riscv", "rv32e", "rv32im", "rv32em", "arm", "x86")
 MODELS = ("single_cycle", "multicycle", "configurable", "pipeline", "ooo",
           "superscalar")
 ALL_PRESETS = sorted(PRESETS)
 
 # One tiny, ISA-correct program per ISA — enough to fetch/decode/execute a
 # couple of instructions in every model without costing cycles.
+_TINY_RISCV = "ADDI x1, x0, 5\nADDI x2, x1, 3\nNOP\n"
 TINY_ASM = {
-    "riscv": "ADDI x1, x0, 5\nADDI x2, x1, 3\nNOP\n",
+    "riscv": _TINY_RISCV,
+    "rv32e": _TINY_RISCV,
+    "rv32im": _TINY_RISCV,
+    "rv32em": _TINY_RISCV,
     "arm":   "MOVZ X1, #5\nADD X2, X1, XZR\nNOP\n",
     "x86":   "MOV EAX, 5\nMOV EBX, 3\nNOP\n",
 }
@@ -90,7 +94,7 @@ class TestPresetsShape:
     def test_presets_entries(self, client):
         presets = get(client, "/presets")["presets"]
         assert set(presets) == set(ALL_PRESETS)
-        assert len(presets) == 18
+        assert len(presets) == 36
         for key, entry in presets.items():
             assert set(entry) == {"label", "isa", "model"}
             isa, model = key.split("/")
@@ -117,9 +121,9 @@ class TestPresetsShape:
 # ============================================================================
 class TestIsaShape:
 
-    ISA_KEYS = {"name", "display_name", "description", "num_regs", "reg_names",
-                "program_format", "demo_program", "demo_program_text",
-                "demo_program_asm"}
+    ISA_KEYS = {"name", "display_name", "description", "num_regs", "extensions",
+                "reg_names", "program_format", "demo_program",
+                "demo_program_text", "demo_program_asm"}
 
     @pytest.mark.parametrize("isa", ISAS)
     def test_keys_and_types(self, client, isa):
@@ -127,6 +131,7 @@ class TestIsaShape:
         assert set(data) == self.ISA_KEYS
         assert data["name"] == isa
         assert isinstance(data["num_regs"], int) and data["num_regs"] > 0
+        assert data["extensions"] == list(ISA_CONFIGS[isa].extensions)
         assert isinstance(data["reg_names"], list)
         assert len(data["reg_names"]) == data["num_regs"]
         assert all(isinstance(n, str) for n in data["reg_names"])
@@ -239,7 +244,7 @@ class TestTopologyShape:
 
 
 # ============================================================================
-# 5. /simulate — the per-cycle contract, across all 18 presets
+# 5. /simulate — the per-cycle contract, across all 36 presets
 # ============================================================================
 SIMULATE_KEYS = {"preset", "isa", "model", "reg_names", "program_format", "cycles"}
 

@@ -61,7 +61,7 @@ CONTRACT_PORTS = {
     "rs1":         (5,  "out"),
     "rs2":         (5,  "out"),
     "imm":         (32, "out"),
-    "alu_op":      (4,  "out"),
+    "alu_op":      (5,  "out"),   # 5 bits: 0-10 base ops, 11-18 M extension
     "alu_src":     (1,  "out"),
     "use_pc":      (1,  "out"),
     "mem_read":    (1,  "out"),
@@ -285,18 +285,25 @@ def test_riscv_r_type_control_bundle(text, alu_op, funct3, funct7):
     assert out["branch_cond"] == BranchCond.NEVER
 
 
-def test_riscv_r_type_unmapped_funct3_funct7_leaves_alu_op_at_add():
-    """RV32M MUL (funct7=0000001, funct3=000) is NOT modelled.
+def test_riscv_m_extension_rejected_on_base_integer_profile():
+    """RV32M MUL (funct7=0000001, funct3=000) requires the M extension.
 
-    _decode_r_alu only inspects funct3 (and funct7 for ADD/SUB and SRL/SRA), so
-    MUL decodes as a register-write of the *ADD* result.  Pinned so a future
-    RV32M addition is a deliberate change, not a silent one.
+    The base RV32I decoder now decodes on funct7, so this no longer silently
+    falls through to ADD: it raises, making an M-only program on an I-only
+    profile a loud error instead of wrong arithmetic.
     """
+    from sim.isa.riscv.decoder_component import RV32IMDecoder
+
     mul = (0b0000001 << 25) | (3 << 20) | (2 << 15) | (0 << 12) | (1 << 7) | Opcode.R_TYPE
-    out = rv(mul)
-    assert out["funct7"] == 0b0000001
-    assert out["alu_op"] == AluOp.ADD   # falls through the ALT check
-    assert out["reg_write"] == 1
+    with pytest.raises(ValueError, match="M-extension"):
+        rv(mul)
+
+    d = RV32IMDecoder()
+    d["instr_in"] = mul
+    d.evaluate()
+    assert d["funct7"] == 0b0000001
+    assert d["alu_op"] == AluOp.MUL
+    assert d["reg_write"] == 1
 
 
 def test_riscv_r_type_funct7_alt_only_affects_add_and_srl():

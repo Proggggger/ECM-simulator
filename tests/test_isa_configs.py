@@ -33,7 +33,7 @@ from sim.harness import simulate
 from sim.isa.arm.config import ARM
 from sim.isa.arm.constants import REGISTER_NAMES as ARM_REGISTER_NAMES
 from sim.isa.base import ISABase
-from sim.isa.riscv.config import RISCV
+from sim.isa.riscv.config import RISCV, RV32E, RV32EM, RV32IM
 from sim.isa.riscv.constants import REGISTER_NAMES as RISCV_REGISTER_NAMES
 from sim.isa.x86.config import X86
 from sim.isa.x86.constants import REGISTER_NAMES as X86_REGISTER_NAMES
@@ -41,6 +41,9 @@ from sim.isa.x86.constants import REGISTER_NAMES as X86_REGISTER_NAMES
 
 ISA_CLASSES = [
     pytest.param(RISCV, id="riscv"),
+    pytest.param(RV32E, id="rv32e"),
+    pytest.param(RV32IM, id="rv32im"),
+    pytest.param(RV32EM, id="rv32em"),
     pytest.param(ARM, id="arm"),
     pytest.param(X86, id="x86"),
 ]
@@ -113,6 +116,9 @@ def test_every_isa_overrides_all_four_abstract_methods(isa_cls):
 
 EXPECTED_IDENTITY = {
     RISCV: ("riscv", "RISC-V (RV32I)"),
+    RV32E: ("rv32e", "RISC-V (RV32E)"),
+    RV32IM: ("rv32im", "RISC-V (RV32IM)"),
+    RV32EM: ("rv32em", "RISC-V (RV32EM)"),
     ARM:   ("arm",   "ARM (AArch64)"),
     X86:   ("x86",   "x86 (IA-32)"),
 }
@@ -129,9 +135,9 @@ def test_isa_identity_strings(isa_cls):
 
 
 def test_isa_names_are_unique_and_lowercase():
-    names = [cls().name for cls in (RISCV, ARM, X86)]
-    assert names == ["riscv", "arm", "x86"]
-    assert len(set(names)) == 3
+    names = [cls().name for cls in (RISCV, RV32E, RV32IM, RV32EM, ARM, X86)]
+    assert names == ["riscv", "rv32e", "rv32im", "rv32em", "arm", "x86"]
+    assert len(set(names)) == 6
     assert all(n == n.lower() for n in names)
 
 
@@ -278,20 +284,15 @@ def test_default_nop_decodes_to_an_inert_instruction(isa_cls):
     zero in the register file, not by the decoder.  ARM's NOP and x86's 0x90
     are recognised as no-ops by their decoders and assert nothing at all.
     """
-    from sim.isa.arm.decoder_component import ARMDecoder
-    from sim.isa.riscv.decoder_component import RISCVDecoder
-    from sim.isa.x86.decoder_component import X86Decoder
-
-    decoder_for = {RISCV: RISCVDecoder, ARM: ARMDecoder, X86: X86Decoder}
     isa = isa_cls()
-    decoder = decoder_for[isa_cls]()
+    decoder = isa_cls.decoder_cls()
     decoder["instr_in"] = isa.default_nop()
     decoder.evaluate()
 
     for port in ("mem_read", "mem_write", "branch", "jal", "jalr"):
         assert decoder[port] == 0, f"{isa_cls.__name__} NOP asserted {port}"
 
-    if isa_cls is RISCV:
+    if issubclass(isa_cls, RISCV):
         # ADDI x0, x0, 0 — a write that the zero register discards.
         assert decoder["reg_write"] == 1
         assert decoder["rd"] == isa.zero_reg_index == 0
@@ -404,6 +405,9 @@ FIB_CURR = 89
 # Where each ISA's demo leaves prev / curr / temp.
 DEMO_RESULT_REGS = {
     RISCV: {"x2": FIB_PREV, "x3": FIB_CURR, "x4": FIB_CURR},
+    RV32E: {"x2": FIB_PREV, "x3": FIB_CURR, "x4": FIB_CURR},
+    RV32IM: {"x2": FIB_PREV, "x3": FIB_CURR, "x4": FIB_CURR},
+    RV32EM: {"x2": FIB_PREV, "x3": FIB_CURR, "x4": FIB_CURR},
     ARM:   {"X2": FIB_PREV, "X3": FIB_CURR, "X4": FIB_CURR},
     X86:   {"EAX": FIB_PREV, "EBX": FIB_CURR, "EDX": FIB_CURR},
 }
@@ -468,7 +472,7 @@ def test_demo_program_agrees_across_the_in_order_models(isa_cls, model):
 def test_all_three_isas_are_registered_in_the_harness():
     from sim.harness import ISA_CONFIGS, ISAS
 
-    assert set(ISAS) == {"riscv", "arm", "x86"}
+    assert set(ISAS) == {"riscv", "rv32e", "rv32im", "rv32em", "arm", "x86"}
     for name, cfg in ISA_CONFIGS.items():
         assert cfg.name == name, "registry key must match the config's own name"
         assert isinstance(cfg, ISABase)
@@ -492,4 +496,5 @@ def test_register_counts_across_isas():
     from sim.harness import ISA_CONFIGS
 
     assert {n: c.num_regs for n, c in ISA_CONFIGS.items()} == \
-        {"riscv": 32, "arm": 32, "x86": 8}
+        {"riscv": 32, "rv32e": 16, "rv32im": 32, "rv32em": 16,
+         "arm": 32, "x86": 8}

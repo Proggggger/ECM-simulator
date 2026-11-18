@@ -19,10 +19,13 @@ from sim.components.writeback.standard import WritebackUnit
 from sim.components.pipeline.registers import IF_ID, ID_EX, EX_MEM, MEM_WB
 from sim.components.pipeline.hazard_detector import HazardDetector
 from sim.components.pipeline.forwarding_unit import ForwardingUnit
-from sim.isa.riscv.decoder_component import RISCVDecoder
+from sim.isa.riscv.config import RISCV
+from sim.isa.base import resolve_isa_config
 
 
-def build(program: list[int], branch_predictor=None, dmem=None, alu=None):
+def build(program: list[int], branch_predictor=None, dmem=None, alu=None,
+          *, isa_cfg=None):
+    cfg = resolve_isa_config(isa_cfg, RISCV)
     if branch_predictor is None:
         branch_predictor = NoPrediction()
     if dmem is None:
@@ -33,11 +36,14 @@ def build(program: list[int], branch_predictor=None, dmem=None, alu=None):
     b = CPUBuilder()
 
     # ── Components ────────────────────────────────────────────────
-    b.add("fetch",       SimpleFetch(pc_reset=0))
+    b.add("fetch",       SimpleFetch(pc_reset=cfg.pc_reset))
     b.add("imem",        InstructionMemory(program))
-    b.add("if_id",       IF_ID(nop_encoding=0x00000013))
-    b.add("decode",      RISCVDecoder())
-    b.add("regfile",     StandardRegisterFile(num_regs=32, zero_reg=True, write_through=True))
+    b.add("if_id",       IF_ID(nop_encoding=cfg.default_nop()))
+    b.add("decode",      cfg.decoder_cls())
+    b.add("regfile",     StandardRegisterFile(num_regs=cfg.num_regs,
+                                              zero_reg=cfg.zero_reg,
+                                              zero_reg_index=cfg.zero_reg_index,
+                                              write_through=True))
     b.add("hazard_det",  HazardDetector())
     b.add("id_ex",       ID_EX())
     b.add("forwarding",  ForwardingUnit())

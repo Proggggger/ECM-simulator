@@ -3,8 +3,19 @@ from sim.core.signals import AluOp, ALU_OP_NAMES
 from .base import ALUBase
 
 
+M32 = 0xFFFF_FFFF
+INT_MIN = -0x8000_0000
+
+
+def _trunc_div(a: int, b: int) -> int:
+    """Signed division truncating toward zero (C semantics)."""
+    q = abs(a) // abs(b)
+    return -q if (a < 0) != (b < 0) else q
+
+
 class StandardALU(ALUBase):
-    """32-bit ALU: ADD/SUB/AND/OR/XOR/SLT/SLTU/shifts/PASS."""
+    """32-bit ALU: integer ops plus the RISC-V M extension."""
+
     name = "standard_alu"
     ui_label = "Standard ALU"
 
@@ -33,14 +44,42 @@ class StandardALU(ALUBase):
         elif op == AluOp.SRL:
             r = a >> shamt
         elif op == AluOp.SRA:
-            r = (to_signed32(a) >> shamt) & 0xFFFF_FFFF
+            r = (to_signed32(a) >> shamt) & M32
         elif op == AluOp.PASS:
             r = b
+        elif op == AluOp.MUL:
+            r = (a * b) & M32
+        elif op == AluOp.MULH:
+            r = (to_signed32(a) * to_signed32(b)) >> 32
+        elif op == AluOp.MULHSU:
+            r = (to_signed32(a) * b) >> 32
+        elif op == AluOp.MULHU:
+            r = (a * b) >> 32
+        elif op == AluOp.DIV:
+            if b == 0:
+                r = M32                      # -1
+            else:
+                sa, sb = to_signed32(a), to_signed32(b)
+                r = sa if (sa == INT_MIN and sb == -1) else _trunc_div(sa, sb)
+        elif op == AluOp.DIVU:
+            r = M32 if b == 0 else a // b
+        elif op == AluOp.REM:
+            if b == 0:
+                r = a
+            else:
+                sa, sb = to_signed32(a), to_signed32(b)
+                if sa == INT_MIN and sb == -1:
+                    r = 0
+                else:
+                    q = _trunc_div(sa, sb)
+                    r = sa - q * sb
+        elif op == AluOp.REMU:
+            r = a if b == 0 else a % b
         else:
             r = 0
 
-        self["result"] = r & 0xFFFF_FFFF
-        self["zero"] = 1 if (r & 0xFFFF_FFFF) == 0 else 0
+        self["result"] = r & M32
+        self["zero"] = 1 if (r & M32) == 0 else 0
 
     def get_state(self):
         return {

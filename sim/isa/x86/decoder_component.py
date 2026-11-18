@@ -60,7 +60,7 @@ class X86Decoder(ComponentBase):
         "rs1":         Port(5,  "out", "Source register 1"),
         "rs2":         Port(5,  "out", "Source register 2"),
         "imm":         Port(32, "out", "Immediate value"),
-        "alu_op":      Port(4,  "out", "ALU operation"),
+        "alu_op":      Port(5,  "out", "ALU operation"),
         "alu_src":     Port(1,  "out", "0=rs2  1=imm"),
         "use_pc":      Port(1,  "out", "0=rs1  1=PC"),
         "mem_read":    Port(1,  "out", "Memory read enable"),

@@ -24,7 +24,8 @@ from sim.components.multicycle.controller import MultiCycleController
 from sim.components.multicycle.latch import Latch
 from sim.components.multicycle.pc_latch import PCLatch
 from sim.components.multicycle.gate import GatedSignal
-from sim.isa.riscv.decoder_component import RISCVDecoder
+from sim.isa.riscv.config import RISCV
+from sim.isa.base import resolve_isa_config
 
 
 def build(
@@ -32,7 +33,10 @@ def build(
     branch_predictor=None,
     dmem=None,
     alu=None,
+    *,
+    isa_cfg=None,
 ):
+    cfg = resolve_isa_config(isa_cfg, RISCV)
     if branch_predictor is None:
         branch_predictor = NoPrediction()
     if dmem is None:
@@ -44,11 +48,13 @@ def build(
 
     # ── Add components ────────────────────────────────────────────
     b.add("mc_ctrl",      MultiCycleController())
-    b.add("fetch",        SimpleFetch(pc_reset=0))
+    b.add("fetch",        SimpleFetch(pc_reset=cfg.pc_reset))
     b.add("imem",         InstructionMemory(program))
     b.add("ir",           Latch(ui_label="IR"))
-    b.add("decode",       RISCVDecoder())
-    b.add("regfile",      StandardRegisterFile(num_regs=32, zero_reg=True))
+    b.add("decode",       cfg.decoder_cls())
+    b.add("regfile",      StandardRegisterFile(num_regs=cfg.num_regs,
+                                               zero_reg=cfg.zero_reg,
+                                               zero_reg_index=cfg.zero_reg_index))
     b.add("reg_a",        Latch(ui_label="Reg A"))
     b.add("reg_b",        Latch(ui_label="Reg B"))
     b.add("pc_latch",     PCLatch())

@@ -14,6 +14,9 @@ class RISCVDecoder(ComponentBase):
     name = "riscv_decoder"
     ui_label = "RISC-V Decoder"
     ui_category = "decode"
+    # Profile knobs overridden by subclass (RV32E = 16 regs, RV32IM = +M).
+    num_regs = 32
+    extensions = ("i",)
     ports_spec = {
         "instr_in":    Port(32, "in",  "Instruction word"),
         "opcode":      Port(7,  "out", "Opcode field"),
@@ -23,7 +26,7 @@ class RISCVDecoder(ComponentBase):
         "funct3":      Port(3,  "out", "funct3 field"),
         "funct7":      Port(7,  "out", "funct7 field"),
         "imm":         Port(32, "out", "Sign-extended immediate"),
-        "alu_op":      Port(4,  "out", "ALU operation"),
+        "alu_op":      Port(5,  "out", "ALU operation"),
         "alu_src":     Port(1,  "out", "0=rs2  1=imm"),
         "use_pc":      Port(1,  "out", "0=rs1  1=PC"),
         "mem_read":    Port(1,  "out", "Memory read enable"),
@@ -53,6 +56,8 @@ class RISCVDecoder(ComponentBase):
         self["rs1"]    = rs1
         self["rs2"]    = rs2
         self["funct7"] = funct7
+
+        self._validate_regs(opcode, rd, rs1, rs2)
 
         # ── Immediate decoding ────────────────────────────────────
         imm_i = sign_extend((instr >> 20) & 0xFFF, 12)
@@ -159,7 +164,34 @@ class RISCVDecoder(ComponentBase):
 
     # ── helpers ───────────────────────────────────────────────────
 
+    def _validate_regs(self, opcode, rd, rs1, rs2):
+        """Reject register numbers outside a reduced profile (RV32E).
+
+        Register files alias addresses modulo num_regs, so an unchecked x16
+        would silently read/write x0. No trap model exists; raise instead.
+        """
+        if self.num_regs >= 32:
+            return
+        if opcode == Opcode.R_TYPE:
+            used = (rd, rs1, rs2)
+        elif opcode in (Opcode.I_ALU, Opcode.LOAD, Opcode.JALR):
+            used = (rd, rs1)
+        elif opcode in (Opcode.STORE, Opcode.BRANCH):
+            used = (rs1, rs2)
+        elif opcode in (Opcode.LUI, Opcode.AUIPC, Opcode.JAL):
+            used = (rd,)
+        else:
+            return
+        for r in used:
+            if r >= self.num_regs:
+                raise ValueError(
+                    f"{self.name}: register x{r} is not available "
+                    f"(this profile has x0-x{self.num_regs - 1})")
+
     def _decode_r_alu(self, funct3, funct7):
+        if funct7 == Funct7.M_EXT:
+            self._decode_m_alu(funct3)
+            return
         if funct3 == Funct3.ADD_SUB:
             self["alu_op"] = AluOp.SUB if funct7 == Funct7.ALT else AluOp.ADD
         elif funct3 == Funct3.AND:     self["alu_op"] = AluOp.AND
@@ -170,6 +202,22 @@ class RISCVDecoder(ComponentBase):
         elif funct3 == Funct3.SLL:     self["alu_op"] = AluOp.SLL
         elif funct3 == Funct3.SRL_SRA:
             self["alu_op"] = AluOp.SRA if funct7 == Funct7.ALT else AluOp.SRL
+
+    def _decode_m_alu(self, funct3):
+        if "m" not in self.extensions:
+            raise ValueError(
+                f"{self.name}: M-extension instruction requires the 'm' "
+                f"extension (this profile implements {'+'.join(self.extensions)})")
+        self["alu_op"] = {
+            Funct3.MUL:    AluOp.MUL,
+            Funct3.MULH:   AluOp.MULH,
+            Funct3.MULHSU: AluOp.MULHSU,
+            Funct3.MULHU:  AluOp.MULHU,
+            Funct3.DIV:    AluOp.DIV,
+            Funct3.DIVU:   AluOp.DIVU,
+            Funct3.REM:    AluOp.REM,
+            Funct3.REMU:   AluOp.REMU,
+        }[funct3]
 
     def _decode_i_alu(self, funct3, funct7):
         if funct3 == Funct3.ADD_SUB:   self["alu_op"] = AluOp.ADD
@@ -211,3 +259,24 @@ class RISCVDecoder(ComponentBase):
             "jal":      self["jal"],
             "jalr":     self["jalr"],
         }
+
+
+class RV32EDecoder(RISCVDecoder):
+    """RV32E: base integer ISA with only 16 registers (x0-x15)."""
+    name = "rv32e_decoder"
+    ui_label = "RV32E Decoder"
+    num_regs = 16
+
+
+class RV32IMDecoder(RISCVDecoder):
+    """RV32IM: base integer ISA plus hardware multiply/divide."""
+    name = "rv32im_decoder"
+    ui_label = "RV32IM Decoder"
+    extensions = ("i", "m")
+
+
+class RV32EMDecoder(RV32EDecoder):
+    """RV32EM: 16 registers + M extension."""
+    name = "rv32em_decoder"
+    ui_label = "RV32EM Decoder"
+    extensions = ("i", "m")

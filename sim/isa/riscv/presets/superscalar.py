@@ -23,24 +23,29 @@ from sim.components.branch.unit import BranchResolutionUnit
 from sim.components.branch.predictors.no_predict import NoPrediction
 from sim.components.memory.dmem import MultiPortDataMemory
 from sim.components.writeback.standard import WritebackUnit
-from sim.isa.riscv.decoder_component import RISCVDecoder
+from sim.isa.riscv.config import RISCV
+from sim.isa.base import resolve_isa_config
 
 
 def build(program: list[int], num_lanes: int = 2, branch_predictor=None,
-          dmem=None):
+          dmem=None, *, isa_cfg=None):
+    cfg = resolve_isa_config(isa_cfg, RISCV)
     if branch_predictor is None:
         branch_predictor = NoPrediction()
     if dmem is None:
         dmem = MultiPortDataMemory(num_lanes=num_lanes)
 
-    NOP = 0x00000013
+    NOP = cfg.default_nop()
     b = CPUBuilder()
 
     # ── Shared components ──────────────────────────────────────────
-    b.add("fetch",      SuperscalarFetch(num_lanes=num_lanes, pc_reset=0))
+    b.add("fetch",      SuperscalarFetch(num_lanes=num_lanes, pc_reset=cfg.pc_reset))
     b.add("imem",       WideInstructionMemory(program, num_lanes=num_lanes))
     b.add("if_id",      WideIF_ID(num_lanes=num_lanes, nop_encoding=NOP))
-    b.add("regfile",    WideRegisterFile(num_regs=32, zero_reg=True, num_lanes=num_lanes))
+    b.add("regfile",    WideRegisterFile(num_regs=cfg.num_regs,
+                                         zero_reg=cfg.zero_reg,
+                                         zero_reg_index=cfg.zero_reg_index,
+                                         num_lanes=num_lanes))
     b.add("hazard_det", CrossLaneHazardDetector(num_lanes=num_lanes))
     b.add("id_ex",      WideID_EX(num_lanes=num_lanes))
     b.add("forwarding", WideForwardingUnit(num_lanes=num_lanes))
@@ -52,7 +57,7 @@ def build(program: list[int], num_lanes: int = 2, branch_predictor=None,
 
     # ── Per-lane components ────────────────────────────────────────
     for i in range(num_lanes):
-        b.add(f"decode_{i}",  RISCVDecoder())
+        b.add(f"decode_{i}",  cfg.decoder_cls())
         b.add(f"alu_mux_{i}", AluInputMux())
         b.add(f"alu_{i}",     StandardALU())
         b.add(f"wb_{i}",      WritebackUnit())

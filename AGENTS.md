@@ -7,10 +7,12 @@ editing; it captures the invariants that are easy to break silently.
 
 A pure-Python (stdlib-only core) CPU simulator plus a from-scratch C compiler:
 
-- **3 ISAs** — RISC-V RV32I, ARM AArch64, x86 IA-32 — using real encodings.
+- **3 ISA families / 6 profiles** — RISC-V RV32I, RV32E (16 registers),
+  RV32IM and RV32EM (M extension: hardware multiply/divide), ARM AArch64,
+  x86 IA-32 — using real encodings.
 - **6 execution models** — `single_cycle`, `multicycle` (FetDecExe),
-  `configurable`, `pipeline`, `ooo` (Tomasulo), `superscalar` — as per-ISA
-  **presets**, giving 18 combinations.
+  `configurable`, `pipeline`, `ooo` (Tomasulo), `superscalar` — as per-profile
+  **presets**, giving 36 combinations.
 - A Flask web UI that renders the datapath, registers, and memory per cycle.
 - Fork of `blakecragen/architecture_simulator`.
 
@@ -127,6 +129,30 @@ From `sim/component/base.py` and `wire.py`:
    `tests/test_assembler_roundtrip.py`). If Core-C should emit it, extend the
    compiler (below).
 
+### RISC-V profiles (RV32E / RV32IM / RV32EM)
+
+Variants are **separate ISA entries** wrapping the one parameterized RISC-V
+core — never a boolean on `riscv`:
+
+- `sim/isa/riscv/config.py` defines `RISCV` (`RV32I` alias), `RV32E`,
+  `RV32IM`, `RV32EM`. A profile is just `num_regs`, `register_names()`,
+  `extensions`, and `decoder_cls`.
+- `sim/isa/rv32e|rv32im|rv32em/presets/<model>.py` are thin wrappers that
+  inject `isa_cfg=<Profile>` into the matching `sim/isa/riscv/presets` build.
+- Presets call `resolve_isa_config(isa_cfg, RISCV)` (accepts class or
+  instance) and derive `num_regs`, `zero_reg*`, `pc_reset`, `default_nop()`
+  and the decoder from it. Preserve this when adding core parameters.
+- Extension gating is strict and lives in the **decoder**: `_decode_r_alu`
+  rejects `funct7=0000001` unless `"m" in extensions`; `_validate_regs` rejects
+  registers `>= num_regs` because regfiles alias modulo `num_regs` (x16 would
+  silently become x0 on RV32E). Assemblers mirror both gates.
+- M ops are implemented in `StandardALU` as 1-cycle ops (Py `//` floors, so
+  signed divide uses `_trunc_div`). `alu_op` is **5 bits** (4 would truncate
+  opcode 16 → ADD) — widen every port carrying it when adding opcodes.
+- The compiler parameterizes its scratch registers per profile
+  (`RV32ECodeGen` repurposes gp/tp and drops a6/a7); M-enabled profiles emit
+  hardware `MUL/DIV/REM` via `has_hw_mul` / `has_hw_div`.
+
 ### Add an ISA
 
 Clone the shape of `sim/isa/riscv/`: `config.py`, `constants.py`,
@@ -219,7 +245,7 @@ example programs before inventing syntax.
 
 ### Cache and GPU (in-progress areas)
 
-- Cache (`sim/components/memory/cache/`): observe-only works on all 18 presets;
+- Cache (`sim/components/memory/cache/`): observe-only works on all 36 presets;
   **timing is implemented only for `single_cycle`**. `cached_dmem_for(...)` raises
   for other models with timing enabled. OoO cache statistics use an
   address-change heuristic and intentionally overcount (pinned by tests). See

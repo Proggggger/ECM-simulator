@@ -84,6 +84,24 @@ class TestRegistries:
         "riscv/pipeline": "RISC-V Pipeline",
         "riscv/ooo": "RISC-V Out-of-Order",
         "riscv/superscalar": "RISC-V Superscalar",
+        "rv32e/single_cycle": "RV32E Single Cycle",
+        "rv32e/multicycle": "RV32E FetDecExe",
+        "rv32e/configurable": "RV32E Configurable",
+        "rv32e/pipeline": "RV32E Pipeline",
+        "rv32e/ooo": "RV32E Out-of-Order",
+        "rv32e/superscalar": "RV32E Superscalar",
+        "rv32im/single_cycle": "RV32IM Single Cycle",
+        "rv32im/multicycle": "RV32IM FetDecExe",
+        "rv32im/configurable": "RV32IM Configurable",
+        "rv32im/pipeline": "RV32IM Pipeline",
+        "rv32im/ooo": "RV32IM Out-of-Order",
+        "rv32im/superscalar": "RV32IM Superscalar",
+        "rv32em/single_cycle": "RV32EM Single Cycle",
+        "rv32em/multicycle": "RV32EM FetDecExe",
+        "rv32em/configurable": "RV32EM Configurable",
+        "rv32em/pipeline": "RV32EM Pipeline",
+        "rv32em/ooo": "RV32EM Out-of-Order",
+        "rv32em/superscalar": "RV32EM Superscalar",
         "arm/single_cycle": "ARM Single Cycle",
         "arm/multicycle": "ARM FetDecExe",
         "arm/configurable": "ARM Configurable",
@@ -98,12 +116,12 @@ class TestRegistries:
         "x86/superscalar": "x86 Superscalar",
     }
 
-    def test_presets_has_exactly_18_keys(self):
-        # 3 ISAs x 6 models (single_cycle, multicycle, configurable, pipeline,
-        # ooo, superscalar).
-        assert len(PRESETS) == 18
+    def test_presets_has_exactly_36_keys(self):
+        # 6 ISAs (riscv, rv32e, rv32im, rv32em, arm, x86) x 6 models
+        # (single_cycle, multicycle, configurable, pipeline, ooo, superscalar).
+        assert len(PRESETS) == 36
 
-    def test_presets_keys_are_three_isa_by_six_models(self):
+    def test_presets_keys_are_six_isa_by_six_models(self):
         assert set(PRESETS) == set(self.EXPECTED_PRESET_LABELS)
 
     def test_presets_labels_match_expected(self):
@@ -141,14 +159,15 @@ class TestRegistries:
         assert inst.name == name
 
     def test_isas_tuple_is_correct(self):
-        assert ISAS == ("riscv", "arm", "x86")
+        assert ISAS == ("riscv", "rv32e", "rv32im", "rv32em", "arm", "x86")
 
     def test_models_tuple_is_correct(self):
         assert MODELS == ("single_cycle", "multicycle", "configurable",
                           "pipeline", "ooo", "superscalar")
 
-    def test_isa_configs_has_three_isas(self):
-        assert set(ISA_CONFIGS) == {"riscv", "arm", "x86"}
+    def test_isa_configs_has_six_isas(self):
+        assert set(ISA_CONFIGS) == {"riscv", "rv32e", "rv32im", "rv32em",
+                                    "arm", "x86"}
 
 
 # ============================================================================

@@ -160,8 +160,9 @@ class TestStandardALU(unittest.TestCase):
         self.assertEqual(self.do(0xFFFF_FFFF, 0, AluOp.PASS), 0)
 
     def test_unknown_op_yields_zero(self):
-        # op is a 4-bit port, so 11..15 are reachable but undefined.
-        for op in range(AluOp.PASS + 1, 16):
+        # op is a 5-bit port; M-extension ops occupy 11..18, so 19..31 are
+        # reachable but undefined.
+        for op in range(AluOp.REMU + 1, 32):
             self.assertEqual(self.do(7, 9, op), 0, f"op {op}")
             self.assertEqual(self.alu["zero"], 1)
 
@@ -183,6 +184,17 @@ class TestStandardALU(unittest.TestCase):
             "SRL":  (0xF0, 4),
             "SRA":  (0xF0, 4),
             "PASS": (0, 0x0F),
+            # M extension: results chosen non-zero under a correct
+            # implementation (MULH/MULHSU/MULHU are the high 32 bits, so
+            # the operands are picked to overflow into that half).
+            "MUL":    (7, 3),
+            "MULH":   (0x8000_0000, 2),
+            "MULHSU": (0x8000_0000, 2),
+            "MULHU":  (0xFFFF_FFFF, 0xFFFF_FFFF),
+            "DIV":    (7, 2),
+            "DIVU":   (7, 2),
+            "REM":    (7, 2),
+            "REMU":   (7, 2),
         }
         self.assertEqual(
             set(cases),
@@ -214,11 +226,11 @@ class TestStandardALU(unittest.TestCase):
         self.alu["b"] = -1
         self.assertEqual(self.alu["b"], 0xFFFF_FFFF)
 
-    def test_op_port_is_four_bits_wide(self):
-        self.alu["op"] = 16
-        self.assertEqual(self.alu["op"], 0, "op wraps mod 16")
-        self.alu["op"] = 15
-        self.assertEqual(self.alu["op"], 15)
+    def test_op_port_is_five_bits_wide(self):
+        self.alu["op"] = 32
+        self.assertEqual(self.alu["op"], 0, "op wraps mod 32")
+        self.alu["op"] = 31
+        self.assertEqual(self.alu["op"], 31)
 
     def test_alu_is_purely_combinational(self):
         """No rising_edge() state: re-evaluating with the same inputs repeats."""
@@ -233,8 +245,8 @@ class TestStandardALU(unittest.TestCase):
         self.assertEqual(st, {"a": 5, "b": 3, "op": "SUB", "result": 2, "zero": 0})
 
     def test_get_state_falls_back_to_the_numeric_op(self):
-        self.do(0, 0, 13)
-        self.assertEqual(self.alu.get_state()["op"], "13")
+        self.do(0, 0, 19)   # 19..31 are undefined 5-bit op codes
+        self.assertEqual(self.alu.get_state()["op"], "19")
 
     def test_conforms_to_the_alu_port_contract(self):
         self.assertIsInstance(self.alu, ALUBase)

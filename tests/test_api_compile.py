@@ -169,9 +169,10 @@ class CompareAPITest(unittest.TestCase):
                                 "programs", "c", "fib_iter.c")).read()
         status, data = self._post(source=src)
         self.assertEqual(status, 200)
-        self.assertEqual(sorted(data["isas"]), ["arm", "riscv", "x86"])
+        self.assertEqual(sorted(data["isas"]),
+                         ["arm", "riscv", "rv32e", "rv32em", "rv32im", "x86"])
         cells = {(r["isa"], r["model"]): r for r in data["results"]}
-        self.assertEqual(len(cells), 3 * len(data["models"]))
+        self.assertEqual(len(cells), 6 * len(data["models"]))
         for isa in ("riscv", "arm", "x86"):
             # fib_iter targets all ISAs; the in-order models must complete
             # with a real settle-point count, and more phases => more cycles.

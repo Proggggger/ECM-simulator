@@ -40,6 +40,25 @@ class RISCVCodeGen(CodeGenBase):
     supports_multiple_functions = True
     has_hw_mul = False
     has_hw_div = False
+    # Register profile: a subclass (e.g. RV32E) can pick different registers.
+    acc = ACC
+    t1 = T1
+    t2 = T2
+    max_args = MAX_ARGS
+    # Scratch allocation for the software mul/div helpers. RV32E overrides
+    # these to stay inside x0-x15.
+    mul_product = "t1"
+    mul_mcand = "t2"
+    mul_mplier = "t3"
+    mul_bit = "t4"
+    div_dd = "t1"
+    div_dv = "t2"
+    div_q = "t3"
+    div_r = "t4"
+    div_qsign = "t5"
+    div_rsign = "t6"
+    div_cnt = "t0"
+    div_shift = "a2"
 
     def __init__(self):
         super().__init__()
@@ -87,10 +106,10 @@ class RISCVCodeGen(CodeGenBase):
         self.emit("SW ra, 4(sp)")
 
     def emit_store_params(self, ctx: FunctionContext) -> None:
-        if len(ctx.params) > MAX_ARGS:
+        if len(ctx.params) > self.max_args:
             raise CompilerError(
                 f"function '{ctx.name}' has {len(ctx.params)} params; the "
-                f"RISC-V backend supports at most {MAX_ARGS}")
+                f"RISC-V backend supports at most {self.max_args}")
         for i, p in enumerate(ctx.params):
             slot = ctx.var_slots[p]
             self.emit(f"SW a{i}, {self._slot_off(slot)}(sp)")
@@ -111,17 +130,17 @@ class RISCVCodeGen(CodeGenBase):
 
     # ── calls ────────────────────────────────────────────────────────────
     def emit_call(self, expr: ast.Call, callee: ast.Function) -> None:
-        if len(expr.args) > MAX_ARGS:
+        if len(expr.args) > self.max_args:
             raise CompilerError(
                 f"call to '{expr.name}' passes {len(expr.args)} args; max "
-                f"{MAX_ARGS}", expr.line)
+                f"{self.max_args}", expr.line)
         # Evaluate each argument into a caller temp slot (so nested-call
         # clobbering of a0..a7 / t0 is harmless).
         arg_slots = []
         for a in expr.args:
             self._gen_expr(a)
             t = self.ctx.push_temp()
-            self.emit(f"SW {ACC}, {self._slot_off(t)}(sp)")
+            self.emit(f"SW {self.acc}, {self._slot_off(t)}(sp)")
             arg_slots.append(t)
         # Load them into the ABI argument registers.
         for i, t in enumerate(arg_slots):
@@ -130,7 +149,7 @@ class RISCVCodeGen(CodeGenBase):
             self.ctx.pop_temp()
         self.emit(f"JAL ra, func_{expr.name}")
         # Result comes back in a0; move to the accumulator.
-        self.emit(f"ADDI {ACC}, a0, 0")
+        self.emit(f"ADDI {self.acc}, a0, 0")
 
     # ── constants ─────────────────────────────────────────────────────────
     def emit_load_imm_reg(self, reg: str, value: int) -> None:
@@ -158,103 +177,103 @@ class RISCVCodeGen(CodeGenBase):
 
     # ── slot load/store ─────────────────────────────────────────────────
     def emit_load_slot(self, slot: int) -> None:
-        self.emit(f"LW {ACC}, {self._slot_off(slot)}(sp)")
+        self.emit(f"LW {self.acc}, {self._slot_off(slot)}(sp)")
 
     def emit_store_slot(self, slot: int) -> None:
-        self.emit(f"SW {ACC}, {self._slot_off(slot)}(sp)")
+        self.emit(f"SW {self.acc}, {self._slot_off(slot)}(sp)")
 
     def emit_load_slot_address(self, slot: int) -> None:
-        self.emit(f"ADDI {ACC}, sp, {self._slot_off(slot)}")
+        self.emit(f"ADDI {self.acc}, sp, {self._slot_off(slot)}")
 
     def emit_load_at_acc(self) -> None:
-        self.emit(f"LW {ACC}, 0({ACC})")
+        self.emit(f"LW {self.acc}, 0({self.acc})")
 
     def emit_store_at_slot_addr(self, addr_slot: int) -> None:
         # mem[[addr_slot]] = acc ; use T1 for the address
-        self.emit(f"LW {T1}, {self._slot_off(addr_slot)}(sp)")
-        self.emit(f"SW {ACC}, 0({T1})")
+        self.emit(f"LW {self.t1}, {self._slot_off(addr_slot)}(sp)")
+        self.emit(f"SW {self.acc}, 0({self.t1})")
 
     # ── address arithmetic ──────────────────────────────────────────────
     def emit_scale_index_word(self) -> None:
-        self.emit(f"SLLI {ACC}, {ACC}, 2")       # * 4
+        self.emit(f"SLLI {self.acc}, {self.acc}, 2")       # * 4
 
     def emit_add_slot_to_acc(self, slot: int) -> None:
-        self.emit(f"LW {T1}, {self._slot_off(slot)}(sp)")
-        self.emit(f"ADD {ACC}, {T1}, {ACC}")
+        self.emit(f"LW {self.t1}, {self._slot_off(slot)}(sp)")
+        self.emit(f"ADD {self.acc}, {self.t1}, {self.acc}")
 
     def emit_sub_acc_from_slot(self, slot: int) -> None:
         # acc = slot - acc
-        self.emit(f"LW {T1}, {self._slot_off(slot)}(sp)")
-        self.emit(f"SUB {ACC}, {T1}, {ACC}")
+        self.emit(f"LW {self.t1}, {self._slot_off(slot)}(sp)")
+        self.emit(f"SUB {self.acc}, {self.t1}, {self.acc}")
 
     # ── unary ─────────────────────────────────────────────────────────────
     def emit_negate(self) -> None:
-        self.emit(f"SUB {ACC}, x0, {ACC}")
+        self.emit(f"SUB {self.acc}, x0, {self.acc}")
 
     def emit_logical_not(self) -> None:
         # acc = (acc == 0) ? 1 : 0  ->  SLTIU acc, acc, 1
-        self.emit(f"SLTIU {ACC}, {ACC}, 1")
+        self.emit(f"SLTIU {self.acc}, {self.acc}, 1")
 
     # ── comparison: acc = (slot OP acc) ─────────────────────────────────
     def emit_compare(self, op: str, left_slot: int) -> None:
-        self.emit(f"LW {T1}, {self._slot_off(left_slot)}(sp)")  # T1 = left
+        self.emit(f"LW {self.t1}, {self._slot_off(left_slot)}(sp)")  # T1 = left
         # T2 = right = acc
-        self.emit(f"ADDI {T2}, {ACC}, 0")
+        self.emit(f"ADDI {self.t2}, {self.acc}, 0")
         if op == "<":
-            self.emit(f"SLT {ACC}, {T1}, {T2}")
+            self.emit(f"SLT {self.acc}, {self.t1}, {self.t2}")
         elif op == ">":
-            self.emit(f"SLT {ACC}, {T2}, {T1}")
+            self.emit(f"SLT {self.acc}, {self.t2}, {self.t1}")
         elif op == "<=":
             # left <= right  <=>  !(right < left)
-            self.emit(f"SLT {ACC}, {T2}, {T1}")
-            self.emit(f"SLTIU {ACC}, {ACC}, 1")
+            self.emit(f"SLT {self.acc}, {self.t2}, {self.t1}")
+            self.emit(f"SLTIU {self.acc}, {self.acc}, 1")
         elif op == ">=":
             # left >= right  <=>  !(left < right)
-            self.emit(f"SLT {ACC}, {T1}, {T2}")
-            self.emit(f"SLTIU {ACC}, {ACC}, 1")
+            self.emit(f"SLT {self.acc}, {self.t1}, {self.t2}")
+            self.emit(f"SLTIU {self.acc}, {self.acc}, 1")
         elif op == "==":
-            self.emit(f"SUB {ACC}, {T1}, {T2}")
-            self.emit(f"SLTIU {ACC}, {ACC}, 1")     # (diff==0)
+            self.emit(f"SUB {self.acc}, {self.t1}, {self.t2}")
+            self.emit(f"SLTIU {self.acc}, {self.acc}, 1")     # (diff==0)
         elif op == "!=":
-            self.emit(f"SUB {ACC}, {T1}, {T2}")
-            self.emit(f"SLTU {ACC}, x0, {ACC}")     # (diff!=0)
+            self.emit(f"SUB {self.acc}, {self.t1}, {self.t2}")
+            self.emit(f"SLTU {self.acc}, x0, {self.acc}")     # (diff!=0)
         else:
             raise CompilerError(f"unsupported comparison '{op}'")
 
     # ── shifts: acc = slot OP acc ───────────────────────────────────────
     def emit_shift(self, op: str, left_slot: int) -> None:
-        self.emit(f"LW {T1}, {self._slot_off(left_slot)}(sp)")
-        self.emit(f"ADDI {T2}, {ACC}, 0")
+        self.emit(f"LW {self.t1}, {self._slot_off(left_slot)}(sp)")
+        self.emit(f"ADDI {self.t2}, {self.acc}, 0")
         if op == "<<":
-            self.emit(f"SLL {ACC}, {T1}, {T2}")
+            self.emit(f"SLL {self.acc}, {self.t1}, {self.t2}")
         else:  # >>  (arithmetic, C int is signed)
-            self.emit(f"SRA {ACC}, {T1}, {T2}")
+            self.emit(f"SRA {self.acc}, {self.t1}, {self.t2}")
 
     # ── bitwise: acc = slot OP acc ──────────────────────────────────────
     def emit_bitwise(self, op: str, left_slot: int) -> None:
-        self.emit(f"LW {T1}, {self._slot_off(left_slot)}(sp)")
+        self.emit(f"LW {self.t1}, {self._slot_off(left_slot)}(sp)")
         instr = {"&": "AND", "|": "OR", "^": "XOR"}[op]
-        self.emit(f"{instr} {ACC}, {T1}, {ACC}")
+        self.emit(f"{instr} {self.acc}, {self.t1}, {self.acc}")
 
     # ── control flow ─────────────────────────────────────────────────────
     def emit_branch_if_false(self, label: str) -> None:
-        self.emit(f"BEQ {ACC}, x0, {label}")
+        self.emit(f"BEQ {self.acc}, x0, {label}")
 
     def emit_branch_if_true(self, label: str) -> None:
-        self.emit(f"BNE {ACC}, x0, {label}")
+        self.emit(f"BNE {self.acc}, x0, {label}")
 
     def emit_jump(self, label: str) -> None:
         self.emit(f"JAL x0, {label}")
 
     def emit_move_acc_to_return(self) -> None:
-        self.emit(f"ADDI a0, {ACC}, 0")
+        self.emit(f"ADDI a0, {self.acc}, 0")
 
     def emit_zero_return(self) -> None:
         self.emit("ADDI a0, x0, 0")
 
     def emit_print(self) -> None:
         # PRINT_ADDR fits an imm12, so store straight off the zero register.
-        self.emit(f"SW {ACC}, {PRINT_ADDR}(x0)")
+        self.emit(f"SW {self.acc}, {PRINT_ADDR}(x0)")
 
     # ── debugger symbols ─────────────────────────────────────────────────
     def main_frame_base(self, ctx: FunctionContext):
@@ -269,43 +288,56 @@ class RISCVCodeGen(CodeGenBase):
         self._need_mul = True
         # a0 = left, a1 = right (acc); call __mul; move a0 -> acc
         self.emit(f"LW a0, {self._slot_off(left_slot)}(sp)")
-        self.emit(f"ADDI a1, {ACC}, 0")
+        self.emit(f"ADDI a1, {self.acc}, 0")
         self.emit("JAL ra, __mul")
-        self.emit(f"ADDI {ACC}, a0, 0")
+        self.emit(f"ADDI {self.acc}, a0, 0")
 
     def emit_soft_div(self, left_slot: int, want_rem: bool) -> None:
         self._need_divmod = True
         self.emit(f"LW a0, {self._slot_off(left_slot)}(sp)")   # dividend
-        self.emit(f"ADDI a1, {ACC}, 0")                        # divisor
+        self.emit(f"ADDI a1, {self.acc}, 0")                        # divisor
         self.emit("JAL ra, __divmod")
         # __divmod: a0 = quotient, a1 = remainder
         src = "a1" if want_rem else "a0"
-        self.emit(f"ADDI {ACC}, {src}, 0")
+        self.emit(f"ADDI {self.acc}, {src}, 0")
+
+    # ── M extension: hardware multiply / divide ─────────────────────────
+    def emit_mul(self, left_slot: int) -> None:
+        self.emit(f"LW {self.t1}, {self._slot_off(left_slot)}(sp)")
+        self.emit(f"MUL {self.t1}, {self.t1}, {self.acc}")
+        self.emit(f"ADDI {self.acc}, {self.t1}, 0")
+
+    def emit_div(self, left_slot: int, want_rem: bool) -> None:
+        instr = "REM" if want_rem else "DIV"
+        self.emit(f"LW {self.t1}, {self._slot_off(left_slot)}(sp)")
+        self.emit(f"{instr} {self.t1}, {self.t1}, {self.acc}")
+        self.emit(f"ADDI {self.acc}, {self.t1}, 0")
 
     # ── runtime routines (leaf; use only t/a registers, no frame) ───────
     def _emit_mul_routine(self) -> None:
         """__mul: a0 = a0 * a1 (low 32 bits, works for signed via mod 2^32).
 
-        Shift-add over 32 bits of the multiplier. Uses t1..t4 + a0/a1.
+        Shift-add over 32 bits of the multiplier.
         """
+        p, mc, mp, bit = (self.mul_product, self.mul_mcand,
+                          self.mul_mplier, self.mul_bit)
         self.comment("runtime: 32-bit multiply (shift-add)")
         self.emit("__mul:")
-        # t1 = product = 0 ; t2 = multiplicand = a0 ; t3 = multiplier = a1
-        self.emit("ADDI t1, x0, 0")
-        self.emit("ADDI t2, a0, 0")
-        self.emit("ADDI t3, a1, 0")
+        self.emit(f"ADDI {p}, x0, 0")          # product
+        self.emit(f"ADDI {mc}, a0, 0")         # multiplicand
+        self.emit(f"ADDI {mp}, a1, 0")         # multiplier
         self.emit("__mul_loop:")
-        self.emit("BEQ t3, x0, __mul_done")
-        # if (t3 & 1) product += t2
-        self.emit("ANDI t4, t3, 1")
-        self.emit("BEQ t4, x0, __mul_skip")
-        self.emit("ADD t1, t1, t2")
+        self.emit(f"BEQ {mp}, x0, __mul_done")
+        # if (multiplier & 1) product += multiplicand
+        self.emit(f"ANDI {bit}, {mp}, 1")
+        self.emit(f"BEQ {bit}, x0, __mul_skip")
+        self.emit(f"ADD {p}, {p}, {mc}")
         self.emit("__mul_skip:")
-        self.emit("SLLI t2, t2, 1")            # multiplicand <<= 1
-        self.emit("SRLI t3, t3, 1")            # multiplier >>= 1 (logical)
+        self.emit(f"SLLI {mc}, {mc}, 1")       # multiplicand <<= 1
+        self.emit(f"SRLI {mp}, {mp}, 1")       # multiplier >>= 1 (logical)
         self.emit("JAL x0, __mul_loop")
         self.emit("__mul_done:")
-        self.emit("ADDI a0, t1, 0")
+        self.emit(f"ADDI a0, {p}, 0")
         self.emit("JALR x0, x1, 0")
 
     def _emit_divmod_routine(self) -> None:
@@ -313,60 +345,98 @@ class RISCVCodeGen(CodeGenBase):
 
         C semantics: quotient truncates toward zero, remainder has the sign of
         the dividend. Implemented as unsigned long division on absolute values
-        plus a sign fix-up. Uses t1..t6 + a0/a1. Assumes a1 != 0 (division by
-        zero leaves quotient 0, remainder = dividend).
+        plus a sign fix-up. Assumes a1 != 0 (division by zero leaves quotient 0,
+        remainder = dividend).
         """
+        dd, dv, q, r = self.div_dd, self.div_dv, self.div_q, self.div_r
+        qs, rs = self.div_qsign, self.div_rsign
+        cnt, sh = self.div_cnt, self.div_shift
         self.comment("runtime: signed divide/modulo (long division)")
         self.emit("__divmod:")
         # divide by zero guard -> q=0, r=a0
         self.emit("BEQ a1, x0, __dm_byzero")
-        # t5 = sign of quotient (dividend_sign XOR divisor_sign)
-        # t6 = sign of remainder (dividend_sign)
-        # compute abs(dividend) in t1, abs(divisor) in t2
-        self.emit("SLT t6, a0, x0")            # t6 = dividend < 0
-        self.emit("SLT t5, a1, x0")            # t5 = divisor < 0
-        self.emit("XOR t5, t5, t6")            # t5 = quotient sign
-        # t1 = |dividend|
-        self.emit("ADDI t1, a0, 0")
-        self.emit("BEQ t6, x0, __dm_absdd")
-        self.emit("SUB t1, x0, t1")
+        # qs = quotient sign (dividend_sign XOR divisor_sign)
+        # rs = remainder sign (dividend_sign)
+        self.emit(f"SLT {rs}, a0, x0")         # dividend < 0
+        self.emit(f"SLT {qs}, a1, x0")         # divisor < 0
+        self.emit(f"XOR {qs}, {qs}, {rs}")     # quotient sign
+        # dd = |dividend|
+        self.emit(f"ADDI {dd}, a0, 0")
+        self.emit(f"BEQ {rs}, x0, __dm_absdd")
+        self.emit(f"SUB {dd}, x0, {dd}")
         self.emit("__dm_absdd:")
-        # t2 = |divisor|
-        self.emit("ADDI t2, a1, 0")
+        # dv = |divisor|
+        self.emit(f"ADDI {dv}, a1, 0")
         self.emit("BGE a1, x0, __dm_absdv")
-        self.emit("SUB t2, x0, t2")
+        self.emit(f"SUB {dv}, x0, {dv}")
         self.emit("__dm_absdv:")
-        # unsigned long division: t1 / t2 -> t3 quotient, t4 remainder
-        self.emit("ADDI t3, x0, 0")            # quotient
-        self.emit("ADDI t4, x0, 0")            # remainder
-        self.emit("ADDI t0, x0, 32")           # bit counter (reuse t0 = acc, ok in leaf)
+        # unsigned long division: dd / dv -> q quotient, r remainder
+        self.emit(f"ADDI {q}, x0, 0")          # quotient
+        self.emit(f"ADDI {r}, x0, 0")          # remainder
+        self.emit(f"ADDI {cnt}, x0, 32")       # bit counter
         self.emit("__dm_loop:")
-        self.emit("BEQ t0, x0, __dm_fixsign")
-        self.emit("ADDI t0, t0, -1")
+        self.emit(f"BEQ {cnt}, x0, __dm_fixsign")
+        self.emit(f"ADDI {cnt}, {cnt}, -1")
         # remainder = (remainder << 1) | ((dividend >> bit) & 1)
-        self.emit("SLLI t4, t4, 1")
-        self.emit("SRL a2, t1, t0")            # a2 = dividend >> bit
-        self.emit("ANDI a2, a2, 1")
-        self.emit("OR t4, t4, a2")
+        self.emit(f"SLLI {r}, {r}, 1")
+        self.emit(f"SRL {sh}, {dd}, {cnt}")    # dividend >> bit
+        self.emit(f"ANDI {sh}, {sh}, 1")
+        self.emit(f"OR {r}, {r}, {sh}")
         # quotient <<= 1
-        self.emit("SLLI t3, t3, 1")
+        self.emit(f"SLLI {q}, {q}, 1")
         # if remainder >= divisor: remainder -= divisor; quotient |= 1
-        self.emit("SLTU a2, t4, t2")           # a2 = remainder < divisor
-        self.emit("BNE a2, x0, __dm_loop")     # if <, skip subtract
-        self.emit("SUB t4, t4, t2")
-        self.emit("ORI t3, t3, 1")
+        self.emit(f"SLTU {sh}, {r}, {dv}")     # remainder < divisor
+        self.emit(f"BNE {sh}, x0, __dm_loop")  # if <, skip subtract
+        self.emit(f"SUB {r}, {r}, {dv}")
+        self.emit(f"ORI {q}, {q}, 1")
         self.emit("JAL x0, __dm_loop")
         self.emit("__dm_fixsign:")
-        # apply signs: quotient in t3, remainder in t4
-        self.emit("ADDI a0, t3, 0")
-        self.emit("ADDI a1, t4, 0")
-        self.emit("BEQ t5, x0, __dm_qpos")
+        # apply signs: quotient in q, remainder in r
+        self.emit(f"ADDI a0, {q}, 0")
+        self.emit(f"ADDI a1, {r}, 0")
+        self.emit(f"BEQ {qs}, x0, __dm_qpos")
         self.emit("SUB a0, x0, a0")            # negate quotient
         self.emit("__dm_qpos:")
-        self.emit("BEQ t6, x0, __dm_rpos")
+        self.emit(f"BEQ {rs}, x0, __dm_rpos")
         self.emit("SUB a1, x0, a1")            # remainder takes dividend sign
         self.emit("__dm_rpos:")
         self.emit("JALR x0, x1, 0")
         self.emit("__dm_byzero:")
         self.emit("ADDI a0, x0, 0")
-        self.emit("JALR x0, x1, 0")           # (a1 already = original dividend? no)
+        self.emit("JALR x0, x1, 0")
+
+
+class RV32ECodeGen(RISCVCodeGen):
+    """RV32E: 16 registers, 6 argument registers, no hardware mul/div.
+
+    gp/tp (x3/x4) are unused by the compiler and become extra scratch for the
+    software helpers; the ABI also drops a6/a7.
+    """
+    isa_name = "rv32e"
+    max_args = 6
+    mul_product = "t0"
+    mul_mcand = "t1"
+    mul_mplier = "t2"
+    mul_bit = "s0"
+    div_dd = "t1"
+    div_dv = "t2"
+    div_q = "s0"
+    div_r = "s1"
+    div_qsign = "t0"
+    div_rsign = "a2"
+    div_cnt = "a3"
+    div_shift = "a4"
+
+
+class RV32IMCodeGen(RISCVCodeGen):
+    """RV32IM: hardware MUL/DIV/REM replace the software routines."""
+    isa_name = "rv32im"
+    has_hw_mul = True
+    has_hw_div = True
+
+
+class RV32EMCodeGen(RV32ECodeGen):
+    """RV32EM: 16 registers plus hardware multiply/divide."""
+    isa_name = "rv32em"
+    has_hw_mul = True
+    has_hw_div = True

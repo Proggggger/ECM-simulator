@@ -61,7 +61,8 @@ X86_REGS = {
     "EAX": 0, "ECX": 1, "EDX": 2, "EBX": 3,
     "ESP": 4, "EBP": 5, "ESI": 6, "EDI": 7,
 }
-REG_MAPS = {"riscv": RISCV_REGS, "arm": ARM_REGS, "x86": X86_REGS}
+REG_MAPS = {"riscv": RISCV_REGS, "rv32e": RISCV_REGS, "rv32im": RISCV_REGS,
+            "rv32em": RISCV_REGS, "arm": ARM_REGS, "x86": X86_REGS}
 
 # Cycle budgets per model, sized so every canonical program below settles
 # (multicycle needs ~4x; ooo drains the ROB across branches).
@@ -225,6 +226,10 @@ PROGRAMS = {
         """, {"EAX": 5, "EBX": 5}, {}),
     },
 }
+# The RISC-V variants share the base programs (they only use x1-x7, which all
+# variants implement) so the matrix covers every variant preset too.
+for _variant in ("rv32e", "rv32im", "rv32em"):
+    PROGRAMS[_variant] = PROGRAMS["riscv"]
 
 
 # ════════════════════════════════════════════════════════════════════

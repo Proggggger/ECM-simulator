@@ -28,6 +28,9 @@ PROGRAMS_DIR = os.path.join(ROOT, "programs")
 # All models per ISA (full set; programs opt in via ; Models: hint)
 ALL_MODELS = {
     "riscv": ["single_cycle", "multicycle", "pipeline", "ooo", "superscalar"],
+    "rv32e": ["single_cycle", "multicycle", "pipeline", "ooo", "superscalar"],
+    "rv32im": ["single_cycle", "multicycle", "pipeline", "ooo", "superscalar"],
+    "rv32em": ["single_cycle", "multicycle", "pipeline", "ooo", "superscalar"],
     "arm":   ["single_cycle", "multicycle", "pipeline", "ooo", "superscalar"],
     "x86":   ["single_cycle", "multicycle", "pipeline", "ooo"],  # NO superscalar
 }
@@ -35,6 +38,9 @@ ALL_MODELS = {
 # Default models for algorithm/dsa programs (known-working combinations)
 ALGO_DEFAULT_MODELS = {
     "riscv": ["single_cycle", "multicycle"],
+    "rv32e": ["single_cycle", "multicycle"],
+    "rv32im": ["single_cycle", "multicycle"],
+    "rv32em": ["single_cycle", "multicycle"],
     "arm":   ["single_cycle", "multicycle"],
     "x86":   ["single_cycle"],
 }
@@ -139,7 +145,7 @@ def _get_default_models(isa, rel_path):
 
 def _get_reg_index(isa, reg_name):
     """Convert register name to index for the given ISA."""
-    if isa == "riscv":
+    if isa in ("riscv", "rv32e", "rv32im", "rv32em"):
         return RISCV_REGS.get(reg_name)
     elif isa == "arm":
         return ARM_REGS.get(reg_name)
@@ -180,7 +186,7 @@ class TestProgramResults(unittest.TestCase):
             self.skipTest("programs/ directory not found")
 
         count = 0
-        for isa in ["riscv", "arm", "x86"]:
+        for isa in ["riscv", "rv32e", "rv32im", "rv32em", "arm", "x86"]:
             isa_dir = os.path.join(PROGRAMS_DIR, isa)
             if not os.path.isdir(isa_dir):
                 continue

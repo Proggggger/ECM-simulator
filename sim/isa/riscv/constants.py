@@ -40,10 +40,21 @@ class Funct3:
     BYTE_U  = 0b100
     HALF_U  = 0b101
 
+    # M extension (funct3 values under funct7=0b0000001)
+    MUL     = 0b000
+    MULH    = 0b001
+    MULHSU  = 0b010
+    MULHU   = 0b011
+    DIV     = 0b100
+    DIVU    = 0b101
+    REM     = 0b110
+    REMU    = 0b111
+
 
 class Funct7:
     NORMAL  = 0b0000000
     ALT     = 0b0100000   # SUB, SRA
+    M_EXT   = 0b0000001   # MUL/DIV/REM family
 
 
 # ABI register names (index = register number)
@@ -55,3 +66,6 @@ REGISTER_NAMES = [
     "s2",   "s3",  "s4",  "s5",  "s6",  "s7",  "s8",  "s9",  "s10", "s11",
     "t3",   "t4",  "t5",  "t6",
 ]
+
+# RV32E has only x0-x15; ABI names are the first 16 entries.
+REGISTER_NAMES_E = REGISTER_NAMES[:16]

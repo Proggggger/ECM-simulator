@@ -82,8 +82,13 @@
                            superscalar: 'Superscalar Datapath' };
     const COST_CLASSES = ['alu', 'load', 'store', 'branch'];
     const PRINT_WORD = 510;   // byte 2040 >> 2 — the compiler's console word
-    const ISA_LABELS = { riscv: 'RISC-V', arm: 'ARM', x86: 'x86' };
-    const ISA_ORDER = ['riscv', 'arm', 'x86'];
+    const ISA_LABELS = {
+        riscv: 'RISC-V (RV32I)', rv32e: 'RISC-V (RV32E)',
+        rv32im: 'RISC-V (RV32IM)', rv32em: 'RISC-V (RV32EM)',
+        arm: 'ARM', x86: 'x86',
+    };
+    const ISA_ORDER = ['riscv', 'rv32e', 'rv32im', 'rv32em', 'arm', 'x86'];
+    const isRISCVFamily = (isa) => isa === 'riscv' || isa.startsWith('rv32');
 
     const DEMO_C =
 `// Fibonacci with a console: print(expr) writes to the terminal below.
@@ -318,7 +323,7 @@ int main() {
     // BL (arm) — see codegen/{riscv,arm}.py emit_call/emit_return/emit_soft_*.
     // x86 models no CALL/RET stack, so it never matches (call depth stays 0).
     function classifyCallRet(isa, code) {
-        if (isa === 'riscv') {
+        if (isRISCVFamily(isa)) {
             const call = code.match(/^JAL\s+(?:ra|x1)\s*,\s*(\w+)/i);
             if (call) return { kind: 'call', target: call[1] };
             if (/^JALR\s+(?:x0|zero)\s*,\s*(?:ra|x1)\s*,/i.test(code)) {
@@ -342,7 +347,7 @@ int main() {
         const lineCallTarget = []; // callee label for 'call' lines
         for (let i = 0; i < lines.length; i++) {
             let code = lines[i].replace(/;.*$/, '').replace(/\/\/.*$/, '');
-            if (isa === 'riscv') code = code.replace(/#.*$/, '');
+            if (isRISCVFamily(isa)) code = code.replace(/#.*$/, '');
             code = code.trim();
             let kind = 'other';
             let callInfo = { kind: 'other' };

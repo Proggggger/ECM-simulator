@@ -281,6 +281,7 @@ def isa_info(name: str):
         "display_name": isa_cfg.display_name,
         "description": isa_cfg.description,
         "num_regs": isa_cfg.num_regs,
+        "extensions": list(isa_cfg.extensions),
         "reg_names": reg_names,
         "program_format": isa_cfg.program_format,
         "demo_program": program,
@@ -497,6 +498,10 @@ def simulate():
                                     include_reset=True, until_stable=True)
         else:
             states = run_simulation(cpu, num_cycles=cycles, include_reset=True)
+    except ValueError as exc:
+        # Unsupported encodings for a profile (e.g. x16 on RV32E) raise here;
+        # they are client-input errors, not server faults.
+        return jsonify({"error": str(exc)}), 400
     except Exception as exc:
         return jsonify({"error": str(exc)}), 500
 
@@ -870,7 +875,7 @@ def cheatsheet(isa_name: str):
 
 
 # ── Example programs ─────────────────────────────────────────────
-_VALID_ISAS = {"riscv", "arm", "x86"}
+_VALID_ISAS = {"riscv", "rv32e", "rv32im", "rv32em", "arm", "x86"}
 _CATEGORY_LABELS = {
     "instructions": "Instructions",
     "hazards": "Pipeline Hazards",

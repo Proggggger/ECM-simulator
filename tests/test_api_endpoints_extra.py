@@ -417,7 +417,8 @@ class TestExamplesEndpoint(APITestBase):
         data = self.get_json("/examples")
         # Each ISA maps to a dict of category -> {label, items}
         for isa, categories in data.items():
-            self.assertIn(isa, ("riscv", "arm", "x86"))
+            self.assertIn(isa, ("riscv", "rv32e", "rv32im", "rv32em",
+                                "arm", "x86"))
             for cat, payload in categories.items():
                 self.assertIn("label", payload)
                 self.assertIn("items", payload)

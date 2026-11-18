@@ -379,7 +379,7 @@ class TestRISCVRegisterParsing:
 class TestRISCVUnknownMnemonic:
 
     @pytest.mark.parametrize("text", [
-        "BOGUS x1, x2, x3", "MUL x1, x2, x3", "LB x1, 0(x2)",
+        "BOGUS x1, x2, x3", "FMUL x1, x2, x3", "LB x1, 0(x2)",
         "SB x1, 0(x2)", "ECALL", "1BAD: ",
     ])
     def test_unsupported_mnemonic_raises(self, text):

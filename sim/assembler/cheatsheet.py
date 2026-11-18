@@ -8,18 +8,20 @@ Returns structured data that the frontend can render as a quick-reference card.
 def get_cheatsheet(isa_name: str) -> list[dict]:
     """Return [{category, mnemonic, syntax, description, example}, ...] for the given ISA."""
     key = isa_name.strip().lower()
-    if key == 'riscv':
-        return _riscv_cheatsheet()
+    if key in ('riscv', 'rv32e', 'rv32im', 'rv32em'):
+        return _riscv_cheatsheet(has_m=key in ('rv32im', 'rv32em'))
     elif key == 'arm':
         return _arm_cheatsheet()
     elif key == 'x86':
         return _x86_cheatsheet()
     else:
-        raise ValueError(f"Unknown ISA '{isa_name}'. Supported: riscv, arm, x86")
+        raise ValueError(
+            f"Unknown ISA '{isa_name}'. Supported: riscv, rv32e, rv32im, "
+            f"rv32em, arm, x86")
 
 
-def _riscv_cheatsheet() -> list[dict]:
-    return [
+def _riscv_cheatsheet(has_m: bool = False) -> list[dict]:
+    ops = [
         # ── Arithmetic (R-type) ─────────────────────────────────────
         {"category": "Arithmetic",  "mnemonic": "ADD",   "syntax": "ADD rd, rs1, rs2",    "description": "rd = rs1 + rs2",                    "example": "ADD x3, x1, x2"},
         {"category": "Arithmetic",  "mnemonic": "SUB",   "syntax": "SUB rd, rs1, rs2",    "description": "rd = rs1 - rs2",                    "example": "SUB x4, x1, x2"},
@@ -67,6 +69,18 @@ def _riscv_cheatsheet() -> list[dict]:
         {"category": "Jump",        "mnemonic": "JAL",   "syntax": "JAL rd, label",       "description": "rd = PC+4; PC += offset",           "example": "JAL x1, func"},
         {"category": "Jump",        "mnemonic": "JALR",  "syntax": "JALR rd, rs1, imm",   "description": "rd = PC+4; PC = rs1 + imm",        "example": "JALR x0, x1, 0"},
     ]
+    if has_m:
+        ops += [
+            {"category": "Multiply/Divide (M)", "mnemonic": "MUL",    "syntax": "MUL rd, rs1, rs2",    "description": "rd = (rs1 * rs2)[31:0]",                 "example": "MUL x3, x1, x2"},
+            {"category": "Multiply/Divide (M)", "mnemonic": "MULH",   "syntax": "MULH rd, rs1, rs2",   "description": "rd = (signed(rs1) * signed(rs2))[63:32]", "example": "MULH x3, x1, x2"},
+            {"category": "Multiply/Divide (M)", "mnemonic": "MULHSU", "syntax": "MULHSU rd, rs1, rs2", "description": "rd = (signed(rs1) * unsigned(rs2))[63:32]", "example": "MULHSU x3, x1, x2"},
+            {"category": "Multiply/Divide (M)", "mnemonic": "MULHU",  "syntax": "MULHU rd, rs1, rs2",  "description": "rd = (unsigned(rs1) * unsigned(rs2))[63:32]", "example": "MULHU x3, x1, x2"},
+            {"category": "Multiply/Divide (M)", "mnemonic": "DIV",    "syntax": "DIV rd, rs1, rs2",    "description": "rd = rs1 / rs2 (signed); div0 = -1",     "example": "DIV x3, x1, x2"},
+            {"category": "Multiply/Divide (M)", "mnemonic": "DIVU",   "syntax": "DIVU rd, rs1, rs2",   "description": "rd = rs1 / rs2 (unsigned); div0 = 2^32-1", "example": "DIVU x3, x1, x2"},
+            {"category": "Multiply/Divide (M)", "mnemonic": "REM",    "syntax": "REM rd, rs1, rs2",    "description": "rd = rs1 % rs2 (signed); div0 = rs1",     "example": "REM x3, x1, x2"},
+            {"category": "Multiply/Divide (M)", "mnemonic": "REMU",   "syntax": "REMU rd, rs1, rs2",   "description": "rd = rs1 % rs2 (unsigned); div0 = rs1",   "example": "REMU x3, x1, x2"},
+        ]
+    return ops
 
 
 def _arm_cheatsheet() -> list[dict]:

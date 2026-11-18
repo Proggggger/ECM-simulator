@@ -30,7 +30,7 @@ from .codegen import get_codegen
 
 __all__ = ["compile_c", "CompileResult", "CompilerError"]
 
-_SUPPORTED_ISAS = ("riscv", "arm", "x86")
+_SUPPORTED_ISAS = ("riscv", "rv32e", "rv32im", "rv32em", "arm", "x86")
 
 
 @dataclass

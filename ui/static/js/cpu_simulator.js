@@ -224,7 +224,8 @@ const _MODEL_LABELS = {single_cycle: 'Single Cycle', multicycle: 'Multicycle',
                        configurable: 'Configurable',
                        pipeline: 'Pipeline', ooo: 'Out-of-Order',
                        superscalar: 'Superscalar'};
-const _ISA_LABELS = {riscv: 'RISC-V', arm: 'ARM', x86: 'x86'};
+const _ISA_LABELS = {riscv: 'RISC-V', rv32e: 'RV32E', rv32im: 'RV32IM',
+                     rv32em: 'RV32EM', arm: 'ARM', x86: 'x86'};
 
 if (btnCloseCompare) btnCloseCompare.addEventListener('click',
     () => compareOverlay.classList.remove('active'));

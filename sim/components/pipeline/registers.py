@@ -94,7 +94,7 @@ class ID_EX(ComponentBase):
         "rs1_addr_in":   Port(5,  "in"), "rs2_addr_in":   Port(5,  "in"),
         "rd_in":         Port(5,  "in"),
         # Control inputs
-        "alu_op_in":     Port(4,  "in"), "alu_src_in":    Port(1,  "in"),
+        "alu_op_in":     Port(5,  "in"), "alu_src_in":    Port(1,  "in"),
         "use_pc_in":     Port(1,  "in"),
         "mem_read_in":   Port(1,  "in"), "mem_write_in":  Port(1,  "in"),
         "reg_write_in":  Port(1,  "in"),
@@ -116,7 +116,7 @@ class ID_EX(ComponentBase):
         "rs1_addr_out":  Port(5,  "out"), "rs2_addr_out":  Port(5,  "out"),
         "rd_out":        Port(5,  "out"),
         # Control outputs
-        "alu_op_out":    Port(4,  "out"), "alu_src_out":   Port(1,  "out"),
+        "alu_op_out":    Port(5,  "out"), "alu_src_out":   Port(1,  "out"),
         "use_pc_out":    Port(1,  "out"),
         "mem_read_out":  Port(1,  "out"), "mem_write_out": Port(1,  "out"),
         "reg_write_out": Port(1,  "out"),

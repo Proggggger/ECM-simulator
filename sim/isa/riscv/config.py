@@ -1,5 +1,8 @@
 from sim.isa.base import ISABase
-from .constants import REGISTER_NAMES
+from .constants import REGISTER_NAMES, REGISTER_NAMES_E
+from .decoder_component import (
+    RISCVDecoder, RV32EDecoder, RV32EMDecoder, RV32IMDecoder,
+)
 
 
 class RISCV(ISABase):
@@ -10,6 +13,8 @@ class RISCV(ISABase):
     zero_reg = True
     pc_reset = 0x0000_0000
     program_format = "words"
+    extensions = ("i",)
+    decoder_cls = RISCVDecoder
 
     def register_names(self):
         return list(REGISTER_NAMES)
@@ -40,3 +45,35 @@ ADDI  x2, x3, 0      ; prev = curr
 ADDI  x3, x4, 0      ; curr = temp
 ADDI  x1, x1, -1     ; N--
 BNE   x1, x0, loop   ; if N != 0 goto loop"""
+
+
+RV32I = RISCV
+
+
+class RV32E(RISCV):
+    name = "rv32e"
+    display_name = "RISC-V (RV32E)"
+    description = "32-bit RISC-V base integer ISA with 16 registers"
+    num_regs = 16
+    extensions = ("i",)
+    decoder_cls = RV32EDecoder
+
+    def register_names(self):
+        return list(REGISTER_NAMES_E)
+
+
+class RV32IM(RISCV):
+    name = "rv32im"
+    display_name = "RISC-V (RV32IM)"
+    description = "32-bit RISC-V base integer ISA plus hardware multiply/divide"
+    extensions = ("i", "m")
+    decoder_cls = RV32IMDecoder
+
+
+class RV32EM(RV32E):
+    name = "rv32em"
+    display_name = "RISC-V (RV32EM)"
+    description = ("32-bit RISC-V with 16 registers and hardware "
+                   "multiply/divide")
+    extensions = ("i", "m")
+    decoder_cls = RV32EMDecoder

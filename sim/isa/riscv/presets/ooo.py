@@ -30,7 +30,8 @@ from sim.components.ooo.store_commit import StoreCommitUnit
 from sim.components.multicycle.gate import OrSignal
 from sim.components.ooo.pc_operand_select import PcOperandSelect
 from sim.components.ooo.cdb_value_select import CdbValueSelect
-from sim.isa.riscv.decoder_component import RISCVDecoder
+from sim.isa.riscv.config import RISCV
+from sim.isa.base import resolve_isa_config
 
 
 def build(
@@ -38,7 +39,10 @@ def build(
     branch_predictor=None,
     dmem=None,
     alu=None,
+    *,
+    isa_cfg=None,
 ):
+    cfg = resolve_isa_config(isa_cfg, RISCV)
     if branch_predictor is None:
         branch_predictor = NoPrediction()
     if dmem is None:
@@ -49,11 +53,16 @@ def build(
     b = CPUBuilder()
 
     # ── Add components ──────────────────────────────────────────────
-    b.add("fetch",   SimpleFetch(pc_reset=0))
+    b.add("fetch",   SimpleFetch(pc_reset=cfg.pc_reset))
     b.add("imem",    InstructionMemory(program))
-    b.add("decode",  RISCVDecoder())
-    b.add("rat",     RegisterAliasTable())
-    b.add("regfile", StandardRegisterFile(num_regs=32, zero_reg=True, write_through=True))
+    b.add("decode",  cfg.decoder_cls())
+    b.add("rat",     RegisterAliasTable(has_zero_reg=cfg.zero_reg,
+                                        zero_reg_index=cfg.zero_reg_index,
+                                        num_regs=cfg.num_regs))
+    b.add("regfile", StandardRegisterFile(num_regs=cfg.num_regs,
+                                          zero_reg=cfg.zero_reg,
+                                          zero_reg_index=cfg.zero_reg_index,
+                                          write_through=True))
     b.add("rob",     ReorderBuffer())
     b.add("rs",      ReservationStation())
     b.add("alu_mux", AluInputMux())

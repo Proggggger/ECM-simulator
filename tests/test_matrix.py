@@ -71,7 +71,8 @@ X86_REGS = {
     "EAX": 0, "ECX": 1, "EDX": 2, "EBX": 3,
     "ESP": 4, "EBP": 5, "ESI": 6, "EDI": 7,
 }
-_REG_MAPS = {"riscv": RISCV_REGS, "arm": ARM_REGS, "x86": X86_REGS}
+_REG_MAPS = {"riscv": RISCV_REGS, "rv32e": RISCV_REGS, "rv32im": RISCV_REGS,
+             "rv32em": RISCV_REGS, "arm": ARM_REGS, "x86": X86_REGS}
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -91,7 +92,7 @@ def _discover_programs():
     found = []
     if not os.path.isdir(PROGRAMS_DIR):
         return found
-    for isa in ("riscv", "arm", "x86"):
+    for isa in ("riscv", "rv32e", "rv32im", "rv32em", "arm", "x86"):
         isa_dir = os.path.join(PROGRAMS_DIR, isa)
         if not os.path.isdir(isa_dir):
             continue
@@ -300,7 +301,7 @@ def _matches_expected(isa, regs, mem, reg_expects, mem_expects):
 # Sanity: the matrix actually discovered programs and presets
 # ════════════════════════════════════════════════════════════════════
 def test_matrix_discovered_expected_dimensions():
-    assert len(PRESETS) == 18, f"expected 18 presets, found {len(PRESETS)}"
+    assert len(PRESETS) == 36, f"expected 36 presets, found {len(PRESETS)}"
     assert len(PREDICTOR_CLASSES) == 6, \
         f"expected 6 predictors, found {sorted(PREDICTOR_CLASSES)}"
     assert ALL_PROGRAMS, "no example programs discovered under programs/"
@@ -427,6 +428,10 @@ def _representative_example(isa):
         for i, c, rel, txt in ALL_PROGRAMS:
             if i == isa and c == cat:
                 return rel, txt
+    # Variants have no programs/<isa>/ directory: use the ISA's own demo, which
+    # is hand-written to use only registers every profile implements.
+    if isa not in PROGRAMS_BY_ISA:
+        return f"<demo:{isa}>", ISA_CONFIGS[isa].demo_program_asm()
     # Fallback: first program for the ISA.
     rel, txt = PROGRAMS_BY_ISA[isa][0]
     return rel, txt
@@ -700,7 +705,7 @@ def test_examples_catalog_shape_and_all_files_loadable(client):
     assert catalog, "examples catalog is empty"
     total = 0
     for isa, categories in catalog.items():
-        assert isa in ("riscv", "arm", "x86")
+        assert isa in ISA_CONFIGS
         for cat, payload in categories.items():
             assert "label" in payload and "items" in payload
             for item in payload["items"]:

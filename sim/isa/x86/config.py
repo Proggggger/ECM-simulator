@@ -1,5 +1,6 @@
 from sim.isa.base import ISABase
 from .constants import REGISTER_NAMES
+from .decoder_component import X86Decoder
 
 
 class X86(ISABase):
@@ -10,6 +11,7 @@ class X86(ISABase):
     zero_reg = False
     pc_reset = 0
     program_format = "bytes"
+    decoder_cls = X86Decoder
 
     def register_names(self):
         return list(REGISTER_NAMES)

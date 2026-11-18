@@ -12,7 +12,7 @@ from sim.assembler import assemble
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 PROGRAMS_DIR = os.path.join(ROOT, "programs")
 
-VALID_ISAS = {"riscv", "arm", "x86"}
+VALID_ISAS = {"riscv", "rv32e", "rv32im", "rv32em", "arm", "x86"}
 
 
 class TestExamplePrograms(unittest.TestCase):

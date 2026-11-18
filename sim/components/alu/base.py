@@ -8,7 +8,7 @@ class ALUBase(ComponentBase):
     ports_spec = {
         "a":      Port(32, "in",  "Operand A"),
         "b":      Port(32, "in",  "Operand B"),
-        "op":     Port(4,  "in",  "Operation code"),
+        "op":     Port(5,  "in",  "Operation code"),
         "result": Port(32, "out", "Result"),
         "zero":   Port(1,  "out", "Zero flag"),
     }

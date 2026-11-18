@@ -61,13 +61,15 @@ class RegisterAliasTable(ComponentBase):
         "flush":      Port(1,  "in",  "Pipeline flush: reset all mappings"),
     }
 
-    def __init__(self, has_zero_reg: bool = True, zero_reg_index: int = 0, **kw):
+    def __init__(self, has_zero_reg: bool = True, zero_reg_index: int = 0,
+                 num_regs: int = NUM_REGS, **kw):
         super().__init__(**kw)
         # Which architectural register (if any) is hardwired to zero and must
         # never be renamed: RISC-V x0 (index 0), ARM XZR (index 31), x86 none.
         self._has_zero = has_zero_reg
         self._zero_idx = zero_reg_index
-        self._map: list[dict] = [_empty_mapping() for _ in range(NUM_REGS)]
+        self.num_regs = num_regs
+        self._map: list[dict] = [_empty_mapping() for _ in range(num_regs)]
 
     # ── helpers ────────────────────────────────────────────────
 
@@ -81,7 +83,7 @@ class RegisterAliasTable(ComponentBase):
         """Check if a same-cycle ROB commit is retiring the mapping for *reg*."""
         if not self["commit_en"]:
             return False
-        rd = self["commit_rd"] % NUM_REGS
+        rd = self["commit_rd"] % self.num_regs
         if rd != reg or self._is_zero(rd):
             return False
         tag = self["commit_tag"] & TAG_MASK
@@ -89,8 +91,8 @@ class RegisterAliasTable(ComponentBase):
         return bool(m["valid"] and (m["tag"] & TAG_MASK) == tag)
 
     def evaluate(self):
-        rs1 = self["rs1_arch"] % NUM_REGS
-        rs2 = self["rs2_arch"] % NUM_REGS
+        rs1 = self["rs1_arch"] % self.num_regs
+        rs2 = self["rs2_arch"] % self.num_regs
 
         # The hardwired-zero register is always ready with no tag.
         if self._is_zero(rs1):
@@ -123,7 +125,7 @@ class RegisterAliasTable(ComponentBase):
     def rising_edge(self):
         # 1. Flush: reset every mapping
         if self["flush"]:
-            for i in range(NUM_REGS):
+            for i in range(self.num_regs):
                 self._map[i] = _empty_mapping()
             return
 
@@ -132,7 +134,7 @@ class RegisterAliasTable(ComponentBase):
         #    have already re-aliased the same register to a newer tag,
         #    in which case we must NOT clear it.
         if self["commit_en"]:
-            rd = self["commit_rd"] % NUM_REGS
+            rd = self["commit_rd"] % self.num_regs
             tag = self["commit_tag"] & TAG_MASK
             if not self._is_zero(rd):
                 m = self._map[rd]
@@ -143,7 +145,7 @@ class RegisterAliasTable(ComponentBase):
         # 3. Allocate: create a new mapping for rd on dispatch.
         #    The hardwired-zero register is never aliased.
         if self["alloc_en"]:
-            rd = self["rd_arch"] % NUM_REGS
+            rd = self["rd_arch"] % self.num_regs
             tag = self["alloc_tag"] & TAG_MASK
             if not self._is_zero(rd):
                 self._map[rd] = {"valid": 1, "tag": tag}
@@ -152,7 +154,7 @@ class RegisterAliasTable(ComponentBase):
 
     def get_state(self) -> dict:
         mappings = []
-        for i in range(NUM_REGS):
+        for i in range(self.num_regs):
             m = self._map[i]
             if m["valid"]:
                 mappings.append({

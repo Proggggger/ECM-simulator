@@ -3,12 +3,16 @@ Assembler package for the RTL CPU Simulator.
 
 Dispatches to the correct ISA-specific assembler based on ISA name.
 """
-from .riscv import RISCVAssembler
+from .riscv import (RISCVAssembler, RV32EAssembler,
+                    RV32EMAssembler, RV32IMAssembler)
 from .arm import ARMAssembler
 from .x86 import X86Assembler
 
 _ASSEMBLERS = {
     "riscv": RISCVAssembler,
+    "rv32e": RV32EAssembler,
+    "rv32im": RV32IMAssembler,
+    "rv32em": RV32EMAssembler,
     "arm":   ARMAssembler,
     "x86":   X86Assembler,
 }

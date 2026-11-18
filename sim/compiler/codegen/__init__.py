@@ -15,6 +15,15 @@ def get_codegen(isa: str):
     if key == "riscv":
         from .riscv import RISCVCodeGen
         return RISCVCodeGen()
+    if key == "rv32e":
+        from .riscv import RV32ECodeGen
+        return RV32ECodeGen()
+    if key == "rv32im":
+        from .riscv import RV32IMCodeGen
+        return RV32IMCodeGen()
+    if key == "rv32em":
+        from .riscv import RV32EMCodeGen
+        return RV32EMCodeGen()
     if key == "arm":
         from .arm import ARMCodeGen
         return ARMCodeGen()

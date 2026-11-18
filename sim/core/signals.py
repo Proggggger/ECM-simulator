@@ -16,6 +16,15 @@ class AluOp:
     SRL  = 8   # shift right logical
     SRA  = 9   # shift right arithmetic
     PASS = 10  # pass B unchanged (used for LUI)
+    # RISC-V M extension (values must fit the 5-bit alu_op port)
+    MUL    = 11  # low 32 bits of product
+    MULH   = 12  # signed x signed, high 32
+    MULHSU = 13  # signed x unsigned, high 32
+    MULHU  = 14  # unsigned x unsigned, high 32
+    DIV    = 15  # signed divide
+    DIVU   = 16  # unsigned divide
+    REM    = 17  # signed remainder
+    REMU   = 18  # unsigned remainder
 
 
 ALU_OP_NAMES = {
@@ -23,6 +32,9 @@ ALU_OP_NAMES = {
     AluOp.OR: "OR", AluOp.XOR: "XOR", AluOp.SLT: "SLT",
     AluOp.SLTU: "SLTU", AluOp.SLL: "SLL", AluOp.SRL: "SRL",
     AluOp.SRA: "SRA", AluOp.PASS: "PASS",
+    AluOp.MUL: "MUL", AluOp.MULH: "MULH", AluOp.MULHSU: "MULHSU",
+    AluOp.MULHU: "MULHU", AluOp.DIV: "DIV", AluOp.DIVU: "DIVU",
+    AluOp.REM: "REM", AluOp.REMU: "REMU",
 }
 
 WB_SEL_NAMES = {0: "ALU", 1: "MEMORY", 2: "PC4"}

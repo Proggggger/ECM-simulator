@@ -15,7 +15,7 @@ from sim.components.ooo.rob import ROB_SIZE
 
 RS_SIZE = 4
 TAG_MASK = (1 << 5) - 1   # 5-bit tag
-OP_MASK = (1 << 4) - 1    # 4-bit ALU op
+OP_MASK = (1 << 5) - 1    # 5-bit ALU op
 
 
 def _empty_entry() -> dict:
@@ -51,7 +51,7 @@ class ReservationStation(ComponentBase):
     ports_spec = {
         # Issue (from RAT / dispatch) ─────────────────────────
         "issue_en":        Port(1,  "in",  "Allocate new RS entry"),
-        "issue_op":        Port(4,  "in",  "ALU operation code"),
+        "issue_op":        Port(5,  "in",  "ALU operation code"),
         "issue_src1_ready":Port(1,  "in",  "Source 1 value is ready"),
         "issue_src1_tag":  Port(5,  "in",  "Source 1 ROB tag (if not ready)"),
         "issue_src1_val":  Port(32, "in",  "Source 1 value (if ready)"),
@@ -71,7 +71,7 @@ class ReservationStation(ComponentBase):
         "rob_head":        Port(5,  "in",  "ROB head index (oldest entry)"),
         # Execute output (oldest ready entry) ─────────────────
         "exec_valid":      Port(1,  "out", "A ready entry is available"),
-        "exec_op":         Port(4,  "out", "ALU op of selected entry"),
+        "exec_op":         Port(5,  "out", "ALU op of selected entry"),
         "exec_src1":       Port(32, "out", "Source 1 value"),
         "exec_src2":       Port(32, "out", "Source 2 value (or imm)"),
         "exec_rob_tag":    Port(5,  "out", "ROB tag of selected entry"),

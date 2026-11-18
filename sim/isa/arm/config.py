@@ -1,5 +1,6 @@
 from sim.isa.base import ISABase
 from .constants import REGISTER_NAMES
+from .decoder_component import ARMDecoder
 
 
 class ARM(ISABase):
@@ -11,6 +12,7 @@ class ARM(ISABase):
     zero_reg_index = 31  # ARM zero register is X31 (XZR), not X0
     pc_reset = 0
     program_format = "words"
+    decoder_cls = ARMDecoder
 
     def register_names(self):
         return list(REGISTER_NAMES)

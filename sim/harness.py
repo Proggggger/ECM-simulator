@@ -38,18 +38,24 @@ if ROOT not in sys.path:
 
 from sim.runner_v2 import run_simulation
 from sim.assembler import assemble as _assemble
-from sim.isa.riscv.config import RISCV
+from sim.isa.riscv.config import RISCV, RV32E, RV32EM, RV32IM
 from sim.isa.arm.config import ARM
 from sim.isa.x86.config import X86
 import sim.components.branch.predictors as _pred_pkg
 from sim.components.branch.predictors.base import BranchPredictorBase
 
 # ── ISA configs ──────────────────────────────────────────────────────────
-ISA_CONFIGS = {"riscv": RISCV(), "arm": ARM(), "x86": X86()}
+ISA_CONFIGS = {
+    "riscv": RISCV(), "rv32e": RV32E(), "rv32im": RV32IM(),
+    "rv32em": RV32EM(), "arm": ARM(), "x86": X86(),
+}
 ISAS = tuple(ISA_CONFIGS)
 
 # ── Model labels (kept in sync with the UI dropdown) ──────────────────────
-_ISA_DISPLAY = {"riscv": "RISC-V", "arm": "ARM", "x86": "x86"}
+_ISA_DISPLAY = {
+    "riscv": "RISC-V", "rv32e": "RV32E", "rv32im": "RV32IM",
+    "rv32em": "RV32EM", "arm": "ARM", "x86": "x86",
+}
 _MODEL_LABEL = {
     "single_cycle": "Single Cycle",
     "multicycle":   "FetDecExe",
@@ -296,7 +302,7 @@ def compile_and_simulate(isa: str, model: str, source: str, *, cycles: int = 200
     as hand-written assembly.
 
     Args:
-        isa: "riscv" | "arm" | "x86".
+        isa: "riscv" | "rv32e" | "rv32im" | "rv32em" | "arm" | "x86".
         model: an execution model, e.g. "single_cycle" | "multicycle" | "pipeline".
         source: Core-C source text.
         cycles: number of cycles to run (compiled code is verbose, so loop-heavy

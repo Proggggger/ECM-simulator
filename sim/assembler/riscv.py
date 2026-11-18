@@ -9,6 +9,8 @@ from .base import AssemblerBase, AssemblerError
 
 
 # ── Register name → index lookup ────────────────────────────────────
+from sim.isa.riscv.constants import REGISTER_NAMES_E
+
 _ABI_NAMES = {
     "zero": 0,  "ra": 1,   "sp": 2,   "gp": 3,   "tp": 4,
     "t0": 5,    "t1": 6,   "t2": 7,
@@ -22,19 +24,21 @@ _ABI_NAMES = {
 }
 
 
-def _parse_reg(token: str) -> int:
-    """Parse a register token: x0-x31 or ABI name."""
+def _parse_reg(token: str, max_reg: int = 31,
+               abi_names: dict | None = None) -> int:
+    """Parse a register token: x0-x{max_reg} or ABI name."""
+    names = _ABI_NAMES if abi_names is None else abi_names
     t = token.strip().lower()
     if t.startswith('x'):
         try:
             n = int(t[1:])
         except ValueError:
             raise AssemblerError(f"Invalid register '{token}'")
-        if 0 <= n <= 31:
+        if 0 <= n <= max_reg:
             return n
         raise AssemblerError(f"Register index out of range: '{token}'")
-    if t in _ABI_NAMES:
-        return _ABI_NAMES[t]
+    if t in names:
+        return names[t]
     raise AssemblerError(f"Unknown register '{token}'")
 
 
@@ -51,16 +55,38 @@ _OP_AUIPC   = 0b0010111
 
 _F7_NORMAL = 0b0000000
 _F7_ALT    = 0b0100000
+_F7_M      = 0b0000001
+
+_M_OPS = ('MUL', 'MULH', 'MULHSU', 'MULHU',
+          'DIV', 'DIVU', 'REM', 'REMU')
+
+_ABI_NAMES_E = {name: i for i, name in enumerate(REGISTER_NAMES_E)}
+_ABI_NAMES_E["fp"] = 8
 
 
 class RISCVAssembler(AssemblerBase):
     """RISC-V RV32I two-pass assembler."""
+
+    max_reg = 31
+    abi_names = _ABI_NAMES
+    extensions = ("i",)
+
+    def _parse_reg(self, token: str) -> int:
+        return _parse_reg(token, self.max_reg, self.abi_names)
 
     def _pc_increment(self) -> int:
         return 4
 
     def _encode(self, mnemonic: str, operands: list[str], pc: int, labels: dict) -> int:
         mn = mnemonic.upper()
+
+        # ── M extension R-type ──────────────────────────────────────
+        if mn in _M_OPS:
+            if "m" not in self.extensions:
+                raise AssemblerError(
+                    f"{mn} requires the M extension (this RISC-V profile is "
+                    f"{'+'.join(self.extensions).upper()})")
+            return self._encode_r(mn, operands)
 
         # ── R-type ──────────────────────────────────────────────────
         if mn in ('ADD', 'SUB', 'AND', 'OR', 'XOR', 'SLT', 'SLTU',
@@ -111,9 +137,9 @@ class RISCVAssembler(AssemblerBase):
     def _encode_r(self, mn: str, ops: list[str]) -> int:
         if len(ops) != 3:
             raise AssemblerError(f"{mn} requires 3 operands, got {len(ops)}")
-        rd  = _parse_reg(ops[0])
-        rs1 = _parse_reg(ops[1])
-        rs2 = _parse_reg(ops[2])
+        rd  = self._parse_reg(ops[0])
+        rs1 = self._parse_reg(ops[1])
+        rs2 = self._parse_reg(ops[2])
 
         funct3, funct7 = {
             'ADD':  (0b000, _F7_NORMAL),
@@ -126,6 +152,14 @@ class RISCVAssembler(AssemblerBase):
             'SRA':  (0b101, _F7_ALT),
             'OR':   (0b110, _F7_NORMAL),
             'AND':  (0b111, _F7_NORMAL),
+            'MUL':    (0b000, _F7_M),
+            'MULH':   (0b001, _F7_M),
+            'MULHSU': (0b010, _F7_M),
+            'MULHU':  (0b011, _F7_M),
+            'DIV':    (0b100, _F7_M),
+            'DIVU':   (0b101, _F7_M),
+            'REM':    (0b110, _F7_M),
+            'REMU':   (0b111, _F7_M),
         }[mn]
 
         return (
@@ -137,8 +171,8 @@ class RISCVAssembler(AssemblerBase):
     def _encode_i_alu(self, mn: str, ops: list[str]) -> int:
         if len(ops) != 3:
             raise AssemblerError(f"{mn} requires 3 operands, got {len(ops)}")
-        rd  = _parse_reg(ops[0])
-        rs1 = _parse_reg(ops[1])
+        rd  = self._parse_reg(ops[0])
+        rs1 = self._parse_reg(ops[1])
         imm = self._parse_immediate(ops[2])
 
         funct3_map = {
@@ -204,8 +238,8 @@ class RISCVAssembler(AssemblerBase):
     def _encode_branch(self, mn: str, ops: list[str], pc: int, labels: dict) -> int:
         if len(ops) != 3:
             raise AssemblerError(f"{mn} requires 3 operands, got {len(ops)}")
-        rs1 = _parse_reg(ops[0])
-        rs2 = _parse_reg(ops[1])
+        rs1 = self._parse_reg(ops[0])
+        rs2 = self._parse_reg(ops[1])
         offset = self._resolve_label_or_imm(ops[2], pc, labels)
 
         funct3_map = {
@@ -236,7 +270,7 @@ class RISCVAssembler(AssemblerBase):
     def _encode_jal(self, ops: list[str], pc: int, labels: dict) -> int:
         if len(ops) != 2:
             raise AssemblerError(f"JAL requires 2 operands, got {len(ops)}")
-        rd = _parse_reg(ops[0])
+        rd = self._parse_reg(ops[0])
         offset = self._resolve_label_or_imm(ops[1], pc, labels)
 
         # J-type: imm[20|10:1|11|19:12]
@@ -257,8 +291,8 @@ class RISCVAssembler(AssemblerBase):
     def _encode_jalr(self, ops: list[str]) -> int:
         if len(ops) != 3:
             raise AssemblerError(f"JALR requires 3 operands, got {len(ops)}")
-        rd  = _parse_reg(ops[0])
-        rs1 = _parse_reg(ops[1])
+        rd  = self._parse_reg(ops[0])
+        rs1 = self._parse_reg(ops[1])
         imm = self._parse_immediate(ops[2])
         self._require_signed(imm, 12, "JALR offset")
         imm12 = self._mask(imm, 12)
@@ -272,7 +306,7 @@ class RISCVAssembler(AssemblerBase):
     def _encode_lui(self, ops: list[str]) -> int:
         if len(ops) != 2:
             raise AssemblerError(f"LUI requires 2 operands, got {len(ops)}")
-        rd  = _parse_reg(ops[0])
+        rd  = self._parse_reg(ops[0])
         imm = self._parse_immediate(ops[1])
         # imm is the upper 20-bit value (not shifted yet for the user)
         # LUI encoding: imm[31:12] | rd[11:7] | opcode[6:0]
@@ -283,7 +317,7 @@ class RISCVAssembler(AssemblerBase):
     def _encode_auipc(self, ops: list[str]) -> int:
         if len(ops) != 2:
             raise AssemblerError(f"AUIPC requires 2 operands, got {len(ops)}")
-        rd  = _parse_reg(ops[0])
+        rd  = self._parse_reg(ops[0])
         imm = self._parse_immediate(ops[1])
         imm20 = self._mask(imm, 20)
         return (imm20 << 12) | (rd << 7) | _OP_AUIPC
@@ -295,19 +329,19 @@ class RISCVAssembler(AssemblerBase):
         Returns (reg_index, offset_int, base_reg_index).
         """
         if len(ops) == 2:
-            reg = _parse_reg(ops[0])
+            reg = self._parse_reg(ops[0])
             m = re.match(r'(-?\w+)\((\w+)\)', ops[1])
             if not m:
                 raise AssemblerError(
                     f"Invalid memory operand: '{ops[1]}'. Expected 'offset(reg)'"
                 )
             offset = self._parse_immediate(m.group(1))
-            base = _parse_reg(m.group(2))
+            base = self._parse_reg(m.group(2))
             return reg, offset, base
         elif len(ops) == 3:
             # Some assemblers split "0(x0)" into separate tokens after comma handling;
             # try the common case of ops[1] containing the offset(base)
-            reg = _parse_reg(ops[0])
+            reg = self._parse_reg(ops[0])
             combined = ops[1] + ops[2] if '(' in ops[1] else ops[1] + '(' + ops[2]
             m = re.match(r'(-?\w+)\((\w+)\)', combined)
             if not m:
@@ -315,7 +349,7 @@ class RISCVAssembler(AssemblerBase):
                     f"Invalid memory operand: '{' '.join(ops[1:])}'"
                 )
             offset = self._parse_immediate(m.group(1))
-            base = _parse_reg(m.group(2))
+            base = self._parse_reg(m.group(2))
             return reg, offset, base
         else:
             raise AssemblerError(
@@ -334,3 +368,17 @@ class RISCVAssembler(AssemblerBase):
         # Split on commas, but preserve offset(reg) as a single token
         tokens = [t.strip() for t in rest.split(',')]
         return [mnemonic] + [t for t in tokens if t]
+
+
+class RV32EAssembler(RISCVAssembler):
+    """RV32E: only x0-x15 / 16-register ABI names."""
+    max_reg = 15
+    abi_names = _ABI_NAMES_E
+
+
+class RV32IMAssembler(RISCVAssembler):
+    extensions = ("i", "m")
+
+
+class RV32EMAssembler(RV32EAssembler):
+    extensions = ("i", "m")
