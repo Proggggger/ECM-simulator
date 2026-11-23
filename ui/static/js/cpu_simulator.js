@@ -136,7 +136,8 @@ const progListing  = document.getElementById('program-listing');
 const btnMemDmem   = document.getElementById('btn-mem-dmem');
 const btnMemImem   = document.getElementById('btn-mem-imem');
 const btnMemFull   = document.getElementById('btn-mem-full');
-const fullMemOverlay = document.getElementById('fullmem-overlay');
+const fullMemWindow  = document.getElementById('fullmem-window');
+const fullMemHeader  = document.getElementById('fullmem-header');
 const fullMemGrid    = document.getElementById('fullmem-grid');
 const fullMemStats   = document.getElementById('fullmem-stats');
 const fullMemNonzero = document.getElementById('fullmem-nonzero');
@@ -1532,7 +1533,7 @@ function openFullMem() {
     fullMemOpen = true;
     fullMemTab = memViewMode === 'imem' ? 'imem' : 'dmem';
     syncFullMemTabs();
-    fullMemOverlay.classList.add('active');
+    fullMemWindow.classList.add('active');
     if (cycleData.length) {
         renderFullMem(cycleData[currentCycle]);
     } else {
@@ -1543,7 +1544,7 @@ function openFullMem() {
 
 function closeFullMem() {
     fullMemOpen = false;
-    fullMemOverlay.classList.remove('active');
+    fullMemWindow.classList.remove('active');
 }
 
 function syncFullMemTabs() {
@@ -1695,8 +1696,37 @@ function renderFullImem(state) {
 
 btnMemFull.addEventListener('click', openFullMem);
 btnCloseFullMem.addEventListener('click', closeFullMem);
-fullMemOverlay.addEventListener('click', (e) => {
-    if (e.target === fullMemOverlay) closeFullMem();
+
+// Drag the floating window by its header; interactive controls don't drag.
+let fullMemDrag = null;
+fullMemHeader.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button, input, label')) return;
+    const r = fullMemWindow.getBoundingClientRect();
+    // Switch from the CSS right/bottom anchor to explicit left/top so the
+    // window follows the pointer smoothly regardless of resizing.
+    fullMemWindow.style.left = `${r.left}px`;
+    fullMemWindow.style.top = `${r.top}px`;
+    fullMemWindow.style.right = 'auto';
+    fullMemWindow.style.bottom = 'auto';
+    fullMemDrag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+    document.body.classList.add('fullmem-dragging');
+    e.preventDefault();
+});
+document.addEventListener('pointermove', (e) => {
+    if (!fullMemDrag) return;
+    const w = fullMemWindow.offsetWidth;
+    const h = fullMemWindow.offsetHeight;
+    const maxX = Math.max(4, window.innerWidth - w - 4);
+    const maxY = Math.max(4, window.innerHeight - h - 4);
+    const x = Math.min(maxX, Math.max(4, e.clientX - fullMemDrag.dx));
+    const y = Math.min(maxY, Math.max(4, e.clientY - fullMemDrag.dy));
+    fullMemWindow.style.left = `${x}px`;
+    fullMemWindow.style.top = `${y}px`;
+});
+document.addEventListener('pointerup', () => {
+    if (!fullMemDrag) return;
+    fullMemDrag = null;
+    document.body.classList.remove('fullmem-dragging');
 });
 btnFullMemDmem.addEventListener('click', () => {
     fullMemTab = 'dmem';
@@ -2570,7 +2600,7 @@ document.addEventListener('keydown', e => {
         closeFullscreenEditor(false);
         return;
     }
-    if (e.key === 'Escape' && fullMemOverlay.classList.contains('active')) {
+    if (e.key === 'Escape' && fullMemWindow.classList.contains('active')) {
         closeFullMem();
         return;
     }

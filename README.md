@@ -39,9 +39,10 @@ instructions, RV32E rejects x16+).
   short/near branch relaxation.
 - **Interactive web UI**: a live SVG block diagram of the datapath plus register
   and memory views, scrubbable cycle by cycle. The program listing highlights the
-  active line and scrolls to follow it, and a **Full Memory** window dumps the
-  entire address space as a compact hex grid (8 words per row, non-zero / changed
-  / currently-written words marked, optional non-zero-only mode). A **Program
+  active line and scrolls to follow it, and a floating, non-blocking **Full
+  Memory** window dumps the entire address space as a compact hex grid (8 words
+  per row, non-zero / changed / currently-written words marked, optional
+  non-zero-only mode, draggable and resizable, with Data/Instructions tabs). A **Program
   Lab** provides source-level stepping (into / over / out), breakpoints on C
   lines, a call-stack breadcrumb, and a `print()` console — showing exactly how
   compiled C flows through the pipeline.

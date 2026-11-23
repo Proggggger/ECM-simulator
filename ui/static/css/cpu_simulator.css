@@ -1229,8 +1229,42 @@ marker#arrowhead path { fill: var(--text-dim); }
     white-space: nowrap;
 }
 
-/* -- Full memory dump modal ------------------------------------------- */
-.fullmem-modal { width: 920px; max-width: 95vw; }
+/* -- Full memory dump: floating window -------------------------------- */
+.fullmem-window {
+    display: none;
+    position: fixed;
+    right: 24px;
+    top: 90px;
+    width: 900px;
+    height: 460px;
+    min-width: 420px;
+    min-height: 220px;
+    max-width: 95vw;
+    max-height: 85vh;
+    background: var(--bg-card);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55);
+    z-index: 250;
+    resize: both;
+    overflow: hidden;
+    flex-direction: column;
+}
+.fullmem-window.active { display: flex; }
+.fullmem-window__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    cursor: grab;
+    user-select: none;
+    flex-shrink: 0;
+}
+.fullmem-window__header h2 { font-size: 0.85rem; font-weight: 700; }
+body.fullmem-dragging { user-select: none; cursor: grabbing; }
+body.fullmem-dragging .fullmem-window__header { cursor: grabbing; }
 .fullmem-toolbar {
     display: flex;
     align-items: center;
