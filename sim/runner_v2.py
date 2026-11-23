@@ -30,7 +30,9 @@ STABLE_WINDOW = 64
 
 def _arch_signature(state: dict) -> tuple:
     """Hashable snapshot of architectural state: every component's register
-    file plus every data memory (instruction memories excluded)."""
+    file plus every data memory (instruction memories excluded). Device state
+    participates through the bus's ``device_sig`` so a program waiting on a
+    key is not mistaken for a finished one."""
     sig = []
     for name in sorted(state):
         comp = state[name]
@@ -46,13 +48,47 @@ def _arch_signature(state: dict) -> tuple:
             hi = comp.get("memory_hi") or {}
             words.extend(sorted((int(k), v) for k, v in hi.items()))
             sig.append((name, "m", tuple(words)))
+        if "device_sig" in comp:
+            sig.append((name, "d", comp["device_sig"]))
     return tuple(sig)
+
+
+def _retired_this_cycle(cpu) -> bool:
+    """True if a register or data write committed on the tick just executed."""
+    rf = cpu.components.get("regfile")
+    if rf is not None:
+        if "wen" in rf.ports_spec and rf["wen"]:
+            return True
+        for name in rf.ports_spec:
+            if name.startswith("wen_") and rf[name]:
+                return True
+    dm = cpu.components.get("dmem")
+    if dm is not None:
+        if "wen" in dm.ports_spec and dm["wen"]:
+            return True
+        for name in dm.ports_spec:
+            if name.startswith("mem_write_") and dm[name]:
+                return True
+    return False
+
+
+def _fetch_window(cpu):
+    """(pc, pc_end) of the group the fetch unit is about to issue."""
+    fetch = cpu.components.get("fetch")
+    if fetch is None:
+        return None, None
+    pc = int(fetch["pc_out"])
+    if "pc_next_group" in fetch.ports_spec:
+        return pc, int(fetch["pc_next_group"])
+    return pc, pc + 4
 
 
 def run_simulation(cpu: CPU, num_cycles: int = 50, include_reset: bool = False,
                    until_stable: bool = False,
-                   stable_window: int = STABLE_WINDOW) -> list[dict]:
+                   stable_window: int = STABLE_WINDOW,
+                   device_bank=None) -> list[dict]:
     states = []
+    commits = 0
     if include_reset:
         # Cycle 0: initial reset state before any tick (empty pipeline)
         state = cpu.get_cycle_state()
@@ -62,14 +98,25 @@ def run_simulation(cpu: CPU, num_cycles: int = 50, include_reset: bool = False,
     prev_sig = None
     streak = 0
     for cycle in range(num_cycles):
+        if device_bank is not None:
+            # Inputs land at a clock boundary, before any combinational work.
+            pc, pc_end = _fetch_window(cpu)
+            device_bank.apply_due(cycle, commits, pc, pc_end)
         cpu.tick()
         state = cpu.get_cycle_state()
         state["_cycle"] = len(states)
         states.append(state)
+        if device_bank is not None:
+            retired = 1 if _retired_this_cycle(cpu) else 0
+            commits += retired
+            device_bank.note_commits(retired)   # timer clock in "commits" mode
         if until_stable:
             sig = _arch_signature(state)
             streak = streak + 1 if sig == prev_sig else 0
             prev_sig = sig
+            # Scheduled input means the program is waiting, not done.
+            if device_bank is not None and device_bank.has_pending():
+                streak = 0
             if streak >= stable_window:
                 break
     return states

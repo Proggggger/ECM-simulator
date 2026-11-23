@@ -81,7 +81,10 @@ def post(client, path, body, status=200):
 class TestPresetsShape:
 
     def test_top_level_keys_exact(self, client):
-        assert set(get(client, "/presets")) == {"isas", "models", "presets"}
+        data = get(client, "/presets")
+        # "devices" advertises the uniform MMIO capability (DEVICES.md).
+        assert set(data) == {"isas", "models", "presets", "devices"}
+        assert data["devices"] is True
 
     def test_isas_entries(self, client):
         isas = get(client, "/presets")["isas"]

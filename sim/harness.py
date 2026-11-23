@@ -153,13 +153,18 @@ def resolve_preset(isa: Optional[str] = None, model: Optional[str] = None,
 
 
 def build_cpu(preset_key: str, program: list[int], *, branch_predictor=None,
-              prediction_stage: str = "id", num_lanes: int = 2, cycle_costs=None):
+              prediction_stage: str = "id", num_lanes: int = 2, cycle_costs=None,
+              devices=None, dmem=None):
     """Build (but do not run) the CPU for ``preset_key``.
 
     ``branch_predictor`` may be a predictor name (str), a ready instance, or
     None. Only the superscalar build takes ``num_lanes``; the ``configurable``
     build takes ``cycle_costs`` (per-class cycle budgets); predictors are passed
     to any model that accepts one.
+
+    ``devices`` (a request-style dict or a :class:`DeviceBank`) fronts the data
+    memory with the MMIO bus. ``dmem`` injects an already-built backend (e.g.
+    a cache) beneath that bus; it is ignored when ``devices`` is None.
     """
     p = PRESETS[preset_key]
     bp = None
@@ -171,14 +176,70 @@ def build_cpu(preset_key: str, program: list[int], *, branch_predictor=None,
     elif branch_predictor is not None:
         bp = branch_predictor  # already an instance
 
+    bus = None
+    if devices is False:
+        devices = None
+    if devices is not None:
+        bus, bank = make_device_bus(devices, p["model"], num_lanes=num_lanes,
+                                    backend=dmem)
+        dmem = bus
+    elif dmem is not None:
+        pass  # caller provided a cache/plain backend directly
+
     if p["model"] == "superscalar":
-        return p["build"](program, num_lanes=num_lanes, branch_predictor=bp)
-    kwargs = {}
-    if bp is not None:
-        kwargs["branch_predictor"] = bp
-    if p["model"] == "configurable" and cycle_costs is not None:
-        kwargs["cycle_costs"] = cycle_costs
-    return p["build"](program, **kwargs)
+        cpu = p["build"](program, num_lanes=num_lanes, branch_predictor=bp,
+                         **({"dmem": dmem} if dmem is not None else {}))
+    else:
+        kwargs = {}
+        if bp is not None:
+            kwargs["branch_predictor"] = bp
+        if p["model"] == "configurable" and cycle_costs is not None:
+            kwargs["cycle_costs"] = cycle_costs
+        if dmem is not None:
+            kwargs["dmem"] = dmem
+        cpu = p["build"](program, **kwargs)
+    if bus is not None:
+        finish_device_cpu(cpu, p["model"], bus.bank)
+    return cpu
+
+
+def make_device_bus(devices, model: str, num_lanes: int = 2, backend=None):
+    """Build a device bus (and its bank) for a model.
+
+    ``devices`` may be a request-style dict, ``True`` for defaults, or an
+    existing :class:`DeviceBank`. ``backend`` is the RAM/cache beneath it.
+    """
+    from sim.components.devices import (
+        DeviceBank, DeviceBus, MultiPortDeviceBus,
+    )
+    if isinstance(devices, DeviceBank):
+        bank = devices
+    else:
+        if devices is True or devices is None:
+            spec = {}
+        elif isinstance(devices, dict):
+            spec = devices
+        else:
+            raise HarnessError("devices must be an object, true, or a DeviceBank")
+        bank = DeviceBank(script=spec.get("script"),
+                          timer_clock=spec.get("timer_clock", "cycles"),
+                          frame_cycles=int(spec.get("frame_cycles", 1000) or 1000))
+    if model == "superscalar":
+        bus = MultiPortDeviceBus(num_lanes=num_lanes, backend=backend, bank=bank)
+    else:
+        bus = DeviceBus(backend=backend, bank=bank)
+    return bus, bank
+
+
+def finish_device_cpu(cpu, model: str, bank) -> None:
+    """Wire interrupts where the model supports a precise take, and attach the
+    bank to the CPU so the runner can replay input scripts."""
+    from sim.components.devices import supports_interrupts, wire_interrupts
+    fetch = cpu.components.get("fetch")
+    if (supports_interrupts(model) and fetch is not None
+            and "irq_req" in fetch.ports_spec):
+        wire_interrupts(cpu, bus_name="dmem", fetch_name="fetch")
+    cpu.device_bank = bank
 
 
 # ── Result container ──────────────────────────────────────────────────────────
@@ -193,6 +254,7 @@ class SimResult:
     reg_names: list = field(default_factory=list, repr=False)
     cycles: list = field(default_factory=list, repr=False)
     cpu: object = field(default=None, repr=False)
+    device_bank: object = field(default=None, repr=False)
 
     # -- registers -----------------------------------------------------------
     @property
@@ -236,6 +298,16 @@ class SimResult:
         """{byte_addr: value} for every non-zero data-memory word."""
         return {i * 4: v for i, v in enumerate(self.memory) if v}
 
+    # -- devices -------------------------------------------------------------
+    @property
+    def devices(self):
+        """Final :class:`DeviceBank`, or None when devices were not enabled."""
+        return self.device_bank
+
+    @property
+    def device_summary(self) -> dict:
+        return self.device_bank.summary() if self.device_bank is not None else {}
+
     # -- instruction / PC stream --------------------------------------------
     @property
     def pc_stream(self) -> list:
@@ -262,13 +334,18 @@ class SimResult:
 def simulate(isa: Optional[str] = None, model: Optional[str] = None, *,
              preset: Optional[str] = None, program=None, asm: Optional[str] = None,
              cycles: int = 20, branch_predictor=None, prediction_stage: str = "id",
-             num_lanes: int = 2, include_reset: bool = True, cycle_costs=None) -> SimResult:
+             num_lanes: int = 2, include_reset: bool = True, cycle_costs=None,
+             devices=None, until_stable: bool = False) -> SimResult:
     """Build + run a simulation and return a SimResult.
 
     Program source (pick one; defaults to the ISA demo program):
       * ``asm``     — assembly text, assembled for the ISA
       * ``program`` — list of ints / hex strings (words for riscv/arm, bytes x86)
       * neither     — the ISA's built-in demo program
+
+    ``devices`` enables the memory-mapped-I/O bus: pass a request-style dict
+    (``{"script": [...], "timer_clock": "commits"}``), ``True`` for defaults,
+    or an existing :class:`sim.components.devices.DeviceBank`.
     """
     key = resolve_preset(isa, model, preset)
     isa = PRESETS[key]["isa"]
@@ -284,11 +361,13 @@ def simulate(isa: Optional[str] = None, model: Optional[str] = None, *,
 
     cpu = build_cpu(key, prog, branch_predictor=branch_predictor,
                     prediction_stage=prediction_stage, num_lanes=num_lanes,
-                    cycle_costs=cycle_costs)
-    states = run_simulation(cpu, num_cycles=cycles, include_reset=include_reset)
+                    cycle_costs=cycle_costs, devices=devices)
+    bank = getattr(cpu, "device_bank", None)
+    states = run_simulation(cpu, num_cycles=cycles, include_reset=include_reset,
+                            until_stable=until_stable, device_bank=bank)
     return SimResult(preset=key, isa=isa, model=model, program=prog,
                      program_format=cfg.program_format, reg_names=cfg.register_names(),
-                     cycles=states, cpu=cpu)
+                     cycles=states, cpu=cpu, device_bank=bank)
 
 
 def compile_and_simulate(isa: str, model: str, source: str, *, cycles: int = 200,

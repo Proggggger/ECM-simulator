@@ -80,6 +80,101 @@ def _coerce_int(value, default):
         return None
 
 
+def _build_devices_spec(body):
+    """Validate the request's ``devices`` object, or return None.
+
+    Shape::
+
+        {"enabled": true,
+         "script": [{"at": {"pc": 8}, "keyboard": {"key": 65, "down": true}},
+                    {"at": {"cycle": 40}, "buttons": {"mask": 1}}],
+         "timer_clock": "cycles" | "commits",
+         "frame_cycles": 1000}
+    """
+    raw = body.get("devices")
+    if raw in (None, False):
+        return None
+    if raw is True:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ValueError("'devices' must be an object (or true for defaults)")
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ValueError("devices['enabled'] must be a boolean")
+    if not enabled:
+        return None
+
+    timer_clock = raw.get("timer_clock", "cycles")
+    if timer_clock not in ("cycles", "commits"):
+        raise ValueError("devices['timer_clock'] must be 'cycles' or 'commits'")
+
+    frame_cycles = _coerce_int(raw.get("frame_cycles", 1000), 1000)
+    if frame_cycles is None:
+        raise ValueError("devices['frame_cycles'] must be an integer")
+    frame_cycles = max(1, min(frame_cycles, 1_000_000))
+
+    script = raw.get("script", []) or []
+    if not isinstance(script, list):
+        raise ValueError("devices['script'] must be a list")
+    if len(script) > 1000:
+        raise ValueError("devices['script'] has too many events (max 1000)")
+
+    events = []
+    for ev in script:
+        if not isinstance(ev, dict):
+            raise ValueError("each device event must be an object")
+        at = ev.get("at")
+        if not isinstance(at, dict) or not any(k in at for k in ("cycle", "commit", "pc")):
+            raise ValueError(
+                "each device event needs an 'at' with 'cycle', 'commit', or 'pc'")
+        trigger = {}
+        for key in ("cycle", "commit", "pc"):
+            if key in at:
+                val = _coerce_int(at[key], None)
+                if val is None or val < 0:
+                    raise ValueError(f"device event at['{key}'] must be a "
+                                     "non-negative integer")
+                trigger[key] = val
+        payload = {}
+        kb = ev.get("keyboard")
+        if kb is not None:
+            if not isinstance(kb, dict):
+                raise ValueError("device event 'keyboard' must be an object")
+            key = _coerce_int(kb.get("key"), None)
+            if key is None or not 0 <= key <= 255:
+                raise ValueError("keyboard['key'] must be 0..255")
+            down = kb.get("down", True)
+            if not isinstance(down, bool):
+                raise ValueError("keyboard['down'] must be a boolean")
+            payload["keyboard"] = {"key": key, "down": down}
+        btns = ev.get("buttons")
+        if btns is not None:
+            if not isinstance(btns, dict):
+                raise ValueError("device event 'buttons' must be an object")
+            mask = _coerce_int(btns.get("mask"), None)
+            if mask is None or not 0 <= mask <= 0xFF:
+                raise ValueError("buttons['mask'] must be 0..255")
+            payload["buttons"] = {"mask": mask}
+        seg = ev.get("seg7")
+        if seg is not None:
+            if not isinstance(seg, dict) or not isinstance(seg.get("digits"), list):
+                raise ValueError("seg7 event needs a 'digits' list")
+            digits = []
+            for d in seg["digits"][:8]:
+                dv = _coerce_int(d, None)
+                if dv is None or not 0 <= dv <= 255:
+                    raise ValueError("seg7 digit values must be 0..255")
+                digits.append(dv)
+            payload["seg7"] = {"digits": digits}
+        if not payload:
+            raise ValueError("device event has no payload "
+                             "(keyboard, buttons, or seg7)")
+        events.append({"at": trigger, **payload})
+
+    return {"script": events, "timer_clock": timer_clock,
+            "frame_cycles": frame_cycles}
+
+
 def _build_cache_dmem(body, model, num_lanes):
     """Build a cache-modelling dmem from a request body, or None.
 
@@ -258,6 +353,9 @@ def list_presets():
         "isas": isas,
         "models": models,
         "presets": presets,
+        # MMIO devices are uniform across every preset: the bus composes with
+        # the RAM backend and the model's existing dmem injection point.
+        "devices": True,
     })
 
 
@@ -477,27 +575,49 @@ def simulate():
         return jsonify({"error": str(exc)}), 400
 
     try:
+        devices_spec = _build_devices_spec(body)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    # The device bus wraps whatever RAM/cache backend was requested. MMIO is
+    # decoded in front of it, so the cache never sees device traffic.
+    bus, device_bank = None, None
+    if devices_spec is not None:
+        from sim.harness import make_device_bus, finish_device_cpu
+        try:
+            bus, device_bank = make_device_bus(devices_spec, model,
+                                               num_lanes=num_lanes,
+                                               backend=cache_dmem)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+    dmem_backend = bus if bus is not None else cache_dmem
+
+    try:
         if model == "superscalar":
             cpu = PRESETS[preset_name]["build"](program, num_lanes=num_lanes,
                                                 branch_predictor=branch_predictor,
-                                                **({"dmem": cache_dmem} if cache_dmem else {}))
+                                                **({"dmem": dmem_backend} if dmem_backend else {}))
         elif model == "configurable":
             cpu = PRESETS[preset_name]["build"](program,
                                                 branch_predictor=branch_predictor,
                                                 cycle_costs=cycle_costs,
-                                                **({"dmem": cache_dmem} if cache_dmem else {}))
+                                                **({"dmem": dmem_backend} if dmem_backend else {}))
         else:
             kwargs = {}
             if branch_predictor is not None:
                 kwargs["branch_predictor"] = branch_predictor
-            if cache_dmem is not None:
-                kwargs["dmem"] = cache_dmem
+            if dmem_backend is not None:
+                kwargs["dmem"] = dmem_backend
             cpu = PRESETS[preset_name]["build"](program, **kwargs)
+        if bus is not None:
+            finish_device_cpu(cpu, model, device_bank)
         if run_to_completion:
             states = run_simulation(cpu, num_cycles=MAX_AUTO_CYCLES,
-                                    include_reset=True, until_stable=True)
+                                    include_reset=True, until_stable=True,
+                                    device_bank=device_bank)
         else:
-            states = run_simulation(cpu, num_cycles=cycles, include_reset=True)
+            states = run_simulation(cpu, num_cycles=cycles, include_reset=True,
+                                    device_bank=device_bank)
     except ValueError as exc:
         # Unsupported encodings for a profile (e.g. x16 on RV32E) raise here;
         # they are client-input errors, not server faults.
@@ -524,6 +644,9 @@ def simulate():
         # UI's readout needs without walking every cycle.
         resp["cache_stats"] = cache_dmem.cache.to_dict()
         resp["cache_stats"]["timing_enabled"] = cache_dmem.timing_enabled
+    if device_bank is not None:
+        resp["device_summary"] = device_bank.summary()
+        resp["devices_enabled"] = True
     if model == "configurable":
         # Time model: clock period (work units/cycle) is set by the busiest
         # class; total time = cycles x period. "cycles" is the TRUE completion
@@ -882,8 +1005,9 @@ _CATEGORY_LABELS = {
     "branch_prediction": "Branch Prediction",
     "cycle_efficiency": "Cycle Efficiency (compare models)",
     "algorithms": "Algorithms",
+    "devices": "Memory-Mapped Devices",
 }
-_CATEGORY_ORDER = ["instructions", "hazards", "branch_prediction", "cycle_efficiency", "algorithms"]
+_CATEGORY_ORDER = ["instructions", "hazards", "branch_prediction", "cycle_efficiency", "devices", "algorithms"]
 
 
 def _extract_title(filepath):

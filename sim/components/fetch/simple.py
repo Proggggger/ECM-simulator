@@ -19,6 +19,13 @@ class SimpleFetch(ComponentBase):
         "predict_taken":  Port(1,  "in",  "Branch predictor says taken"),
         "predict_target": Port(32, "in",  "Predicted branch target PC"),
         "stall":          Port(1,  "in",  "Hold current PC (hazard stall)"),
+        # ── interrupts (unwired by default; see devices.wiring) ──
+        "irq_req":        Port(1,  "in",  "an enabled interrupt is pending"),
+        "irq_vector":     Port(32, "in",  "handler address for the source"),
+        "irq_block":      Port(1,  "in",  "1 = do not take now (not ready)"),
+        "ret_req":        Port(1,  "in",  "interrupt return: jump to ret_pc"),
+        "ret_pc":         Port(32, "in",  "saved PC to return to"),
+        "irq_taken":      Port(1,  "out", "1 on the cycle the interrupt is taken"),
         "pc_out":         Port(32, "out", "Current PC"),
         "pc4_out":        Port(32, "out", "PC + 4"),
     }
@@ -30,6 +37,10 @@ class SimpleFetch(ComponentBase):
     def evaluate(self):
         self["pc_out"] = self._pc
         self["pc4_out"] = (self._pc + 4) & 0xFFFF_FFFF
+        # The take decision is made at the clock edge, where branch_taken and
+        # stall are the *current* instruction's signals; in phase 1 they are
+        # one instruction stale (the branch unit evaluates after fetch).
+        self["irq_taken"] = 0
 
     def rising_edge(self):
         # Precedence: a resolved branch redirect wins (the multi-cycle
@@ -38,10 +49,18 @@ class SimpleFetch(ComponentBase):
         # branch *prediction*, though: when a hazard is detected the
         # dependent instruction has not read its operand, so predicting a
         # redirect this cycle would drop the held instruction.
+        take_irq = (self["irq_req"] and not self["irq_block"]
+                    and not self["branch_taken"] and not self["stall"]
+                    and not self["ret_req"])
+        self["irq_taken"] = 1 if take_irq else 0
         if self["branch_taken"]:
             self._pc = self["next_pc"]
         elif self["stall"]:
             return
+        elif self["ret_req"]:
+            self._pc = self["ret_pc"]
+        elif take_irq:
+            self._pc = self["irq_vector"]
         elif self["predict_taken"]:
             self._pc = self["predict_target"]
         else:
@@ -51,4 +70,5 @@ class SimpleFetch(ComponentBase):
         return {
             "pc": f"0x{self['pc_out']:08x}",
             "pc4": f"0x{self['pc4_out']:08x}",
+            "irq_taken": self["irq_taken"],
         }
