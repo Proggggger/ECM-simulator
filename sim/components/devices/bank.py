@@ -151,9 +151,12 @@ class DeviceBank:
             self.display.write_pattern((off - (PATTERN_BASE - MMIO_BASE)) >> 2, value)
 
     # ── clock ────────────────────────────────────────────────────────
+    def begin_cycle(self) -> None:
+        """Drop last cycle's dirty deltas, before this cycle's stores land."""
+        self.display.begin_cycle()
+
     def step(self) -> None:
         """Advance one CPU clock edge: timers, frame counter, sound, pending."""
-        self.display.begin_cycle()
         units = self._commit_units if self.timer_clock == "commits" else 1
         self._commit_units = 0
         for t in self.timers:

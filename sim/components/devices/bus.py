@@ -137,6 +137,9 @@ class DeviceBus(ComponentBase):
 
     # ── clocked ──────────────────────────────────────────────────────
     def rising_edge(self):
+        # Clear the previous cycle's dirty deltas first, so the snapshot taken
+        # after this edge reports exactly the stores committed during it.
+        self.bank.begin_cycle()
         eff = self.effective_addr()
         if self["wen"] and self.bank.contains(eff):
             self.bank.write(eff, self["wdata"])
@@ -257,6 +260,7 @@ class MultiPortDeviceBus(ComponentBase):
 
     # ── clocked ──────────────────────────────────────────────────────
     def rising_edge(self):
+        self.bank.begin_cycle()
         seen = None
         for i in range(self.num_lanes):
             if not self[f"mem_write_{i}"]:

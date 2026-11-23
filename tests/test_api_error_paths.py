@@ -47,6 +47,20 @@ from api.app import app
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 
+
+def _symlink_or_skip(target, link):
+    """Plant a symlink for the containment-guard pins.
+
+    Windows only allows this with Developer Mode or elevation; where the OS
+    refuses (WinError 1314) there is nothing to test, so skip instead of
+    reporting a failure of the guard itself.
+    """
+    try:
+        os.symlink(target, link)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlink creation unavailable here: {exc}")
+
+
 # Sentinels that must NEVER appear in a response body — if any shows up, a file
 # outside the served directory leaked.
 LEAK_SENTINELS = (
@@ -466,7 +480,7 @@ class TestPathTraversal:
         target = os.path.join(os.path.realpath(ROOT), "api", "app.py")
         if os.path.lexists(link):
             os.unlink(link)
-        os.symlink(target, link)
+        _symlink_or_skip(target, link)
         try:
             resp = client.get("/examples/riscv/algorithms/_pytest_symlink_escape.asm")
             assert_json_error(resp, allowed=(400, 404))
@@ -478,7 +492,7 @@ class TestPathTraversal:
         target = os.path.join(os.path.realpath(ROOT), "api", "app.py")
         if os.path.lexists(link):
             os.unlink(link)
-        os.symlink(target, link)
+        _symlink_or_skip(target, link)
         try:
             resp = client.get("/compiler/examples/_pytest_symlink_escape")
             assert_json_error(resp, allowed=(400, 404))

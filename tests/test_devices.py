@@ -332,6 +332,57 @@ def test_display_bands_demo_parity_all_models():
     assert len(hashes) == 1 and hashes != {0}
 
 
+def test_display_trace_carries_per_cycle_deltas():
+    """The UI replays dirty deltas; they must survive into the snapshot.
+
+    Regression: ``bank.step`` used to clear the display's dirty lists *after*
+    the clock edge's stores landed, so every trace carried empty deltas and
+    the browser window could never paint a frame.
+    """
+    r = _run_demo("riscv/devices/display_bands.asm", "single_cycle")
+    fb_cycles = [c for c in r.cycles
+                 if any(fb["dirty"] for fb in
+                        c["dmem"]["devices"]["display"]["framebuffers"])]
+    pal_cycles = [c for c in r.cycles
+                  if c["dmem"]["devices"]["display"]["palette_updates"]]
+    assert fb_cycles and pal_cycles
+    first = fb_cycles[0]["dmem"]["devices"]["display"]["framebuffers"][0]
+    assert first["dirty"][0] == [0, 0x01010101]
+
+
+def test_display_sprites_demo_parity_all_models():
+    base = None
+    for model in MODELS:
+        r = _run_demo("riscv/devices/display_sprites.asm", model)
+        d = r.cycles[-1]["dmem"]["devices"]["display"]
+        sig = (tuple(r.memory), tuple(d["oam"]), d["frame_hash"])
+        if base is None:
+            base = sig
+        assert sig == base, f"{model} diverged from single_cycle"
+    assert d["ctrl"] == 1
+    assert d["oam"][:12] == [40, 20, 0, 8, 80, 20, 1, 9, 60, 56, 1, 8]
+    pat = [p for c in r.cycles
+           for p in c["dmem"]["devices"]["display"]["pattern_updates"]]
+    assert len(pat) == 16 and pat[0] == [0, 0x11111111]
+
+
+def test_sound_chord_demo_parity_all_models():
+    base = None
+    for model in MODELS:
+        r = _run_demo("riscv/devices/sound_chord.asm", model)
+        s = r.cycles[-1]["dmem"]["devices"]["sound"]
+        sig = (tuple(r.memory), s["master"],
+               tuple((c["period"], c["volume"], c["ctrl"])
+                     for c in s["channels"]))
+        if base is None:
+            base = sig
+        assert sig == base, f"{model} diverged from single_cycle"
+    s = r.cycles[-1]["dmem"]["devices"]["sound"]
+    assert s["master"] == 0x11 and not s["muted"]
+    assert [c["period"] for c in s["channels"][:3]] == [1912, 1517, 1276]
+    assert all(c["ctrl"] & 0x10 for c in s["channels"][:3])
+
+
 def test_keyboard_demo_pc_trigger_is_model_independent():
     asm = open(os.path.join(PROGRAMS, "riscv/devices/keyboard_echo.asm")).read()
     spec = {"script": [{"at": {"pc": 8},
@@ -394,6 +445,22 @@ def _post(client, path, body):
                        content_type="application/json")
 
 
+def test_harness_cli_devices_flag(capsys):
+    from sim.harness import main
+    path = os.path.join(PROGRAMS, "riscv/devices/seg7_counter.asm")
+    rc = main(["--preset", "riscv/single_cycle", "--asm", path,
+               "--cycles", "200", "--devices", "--json"])
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert out["devices_enabled"] is True
+    assert "device_summary" in out
+
+    rc = main(["--preset", "riscv/single_cycle", "--asm", path,
+               "--cycles", "200", "--devices"])
+    text = capsys.readouterr().out
+    assert rc == 0 and "devices:" in text and "seg7" in text
+
+
 def test_api_simulate_exposes_devices(client):
     data = _post(client, "/simulate", {
         "preset": "riscv/single_cycle", "cycles": 60, "input_mode": "asm",
@@ -446,4 +513,5 @@ def test_api_examples_list_device_demos(client):
     assert "devices" in riscv
     names = {item["name"] for item in riscv["devices"]["items"]}
     assert {"seg7_counter", "keyboard_echo", "buttons_seg7",
-            "display_bands", "timer_irq"} <= names
+            "display_bands", "display_sprites", "timer_irq",
+            "sound_chord"} <= names

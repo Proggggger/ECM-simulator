@@ -1,0 +1,292 @@
+# Memory-Mapped Devices — User Guide
+
+The simulator has an optional **memory-mapped I/O** bank: SEG7 display, buttons,
+keyboard, two timers, a sound generator, a framebuffer display with sprites, and
+an interrupt controller. When the bank is off (the default) nothing changes — the
+data path is the plain 64 KB RAM. When it is on, addresses inside
+**`0x0010_0000`–`0x001F_FFFF`** decode to devices *before* the RAM wrap, so an
+MMIO access can never read or corrupt RAM.
+
+This file is the practical guide; [DEVICES_DESIGN.md](DEVICES_DESIGN.md) has the
+rationale and the cycle-level contract.
+
+## Enabling it
+
+Python:
+
+```python
+from sim.harness import simulate
+
+r = simulate(preset="riscv/single_cycle",
+             asm=open("programs/riscv/devices/seg7_counter.asm").read(),
+             cycles=200, until_stable=True,
+             devices={"enabled": True})          # or just True
+
+print(r.device_summary)                            # frame hash, IRQ counts…
+print(r.cycles[-1]["dmem"]["devices"]["seg7"])     # any cycle's device state
+```
+
+Command line:
+
+```bash
+python3 -m sim.harness --preset riscv/single_cycle \
+    --asm programs/riscv/devices/seg7_counter.asm \
+    --cycles 200 --devices
+```
+
+HTTP `POST /simulate`:
+
+```json
+{
+  "preset": "riscv/single_cycle",
+  "input_mode": "asm",
+  "asm_text": "LUI t0, 0x105\nADDI t1, x0, 7\nSW t1, 0(t0)\n",
+  "devices": {
+    "enabled": true,
+    "timer_clock": "cycles",
+    "frame_cycles": 1000,
+    "script": [
+      {"at": {"cycle": 30},  "keyboard": {"key": 65, "down": true}},
+      {"at": {"commit": 12}, "buttons":  {"mask": 5}},
+      {"at": {"pc": 32},     "seg7":     {"digits": [1, 2, 3]}}
+    ]
+  }
+}
+```
+
+The response then carries `"devices_enabled": true`, a top-level
+`"device_summary"`, and, for every cycle, `dmem.devices` (the full device
+snapshot) plus `dmem.device_sig` (the architectural signature used by parity and
+settle detection). Bad specs return `400 {"error": …}`.
+
+## Address map
+
+| Address | Device | Notes |
+|---|---|---|
+| `0x0010_0000` | IRQ controller | pending / enable / vectors / return |
+| `0x0010_1000` | TIMER0 | |
+| `0x0010_2000` | TIMER1 | |
+| `0x0010_3000` | KEYBOARD | 8-entry FIFO, PEEK/ACK |
+| `0x0010_4000` | BUTTONS | 8 buttons, edge latches |
+| `0x0010_5000` | SEG7 | 8-digit hex indicator |
+| `0x0010_6000` | SOUND | 4 channels |
+| `0x0010_7000` | DISPLAY | control, palette, OAM |
+| `0x0011_0000` | FRAMEBUFFER 0 | 3072 words, 4 pixels each |
+| `0x0011_4000` | FRAMEBUFFER 1 | second buffer (select with DISPLAY CTRL) |
+| `0x0011_8000` | PATTERN MEMORY | 2048 words = 256 tiles × 8 rows |
+
+Rules:
+
+- **Word granular.** Every register is a 32-bit word at a 4-byte-aligned offset;
+  the datapath has no byte enables.
+- **Reads are pure.** Loads never pop FIFOs, clear flags, or advance time, so
+  speculative and wrong-path loads are harmless (the OoO model relies on this).
+  The keyboard consumes input only with a store to `ACK`.
+- **Writes land at the clock edge** and appear in the snapshot one cycle later,
+  exactly like RAM.
+- Unmapped offsets inside the window read 0 and ignore writes.
+- Same-address store→load ordering inside one superscalar group is honoured, but
+  keep MMIO stores on lane 0: two lanes writing the same device word in one
+  cycle is flagged as a conflict.
+
+## Register reference
+
+All offsets are relative to the device base. Bit positions are inclusive.
+
+### SEG7 — `0x0010_5000`
+
+| Offset | Register | Access | Meaning |
+|---|---|---|---|
+| `0x00..0x1C` | `DIGITS[0..7]` | RW | bits 0–3 value (hex digit), bit 4 decimal point |
+| `0x20` | `CTRL` | RW | bit 0 enable, bits 4–7 brightness |
+
+### BUTTONS — `0x0010_4000`
+
+| Offset | Register | Access | Meaning |
+|---|---|---|---|
+| `0x00` | `STATE` | RO | currently held mask (bit *n* = button *n*) |
+| `0x04` | `EDGE` | RO / W1C | latched press/release edges since last clear |
+| `0x08` | `IRQ_MASK` | RW | which edges raise an interrupt |
+
+### KEYBOARD — `0x0010_3000`
+
+| Offset | Register | Access | Meaning |
+|---|---|---|---|
+| `0x00` | `STATUS` | RO | bit 0 data ready, bit 1 FIFO full, bit 2 overflow |
+| `0x04` | `PEEK` | RO | oldest key code (pure read) |
+| `0x08` | `ACK` | W | any write pops the oldest entry |
+| `0x0C` | `LEVEL` | RO | FIFO depth (0–8) |
+| `0x10` | `CTRL` | RW | bit 0 IRQ enable (level while non-empty) |
+
+Typical loop: read `STATUS` until `bit0`, `LW` from `PEEK`, then `SW` any value
+to `ACK`.
+
+### TIMER0 / TIMER1 — `0x0010_1000`, `0x0010_2000`
+
+| Offset | Register | Access | Meaning |
+|---|---|---|---|
+| `0x00` | `COUNT` | RO | current count |
+| `0x04` | `COMPARE` | RW | match value |
+| `0x08` | `CTRL` | RW | bit 0 run, bit 1 periodic, bit 2 IRQ enable |
+| `0x0C` | `STATUS` | RO / W1C | bit 0 match flag |
+| `0x10` | `PRESCALER` | RW | ticks per count increment (default 1) |
+
+`COUNT` increments while running. On reaching `COMPARE` the match flag sets;
+one-shot mode stops the timer, periodic mode reloads and continues. Write 1 to
+`STATUS` to clear the flag.
+
+Timers advance one unit per **CPU cycle** by default. With
+`"timer_clock": "commits"` they advance per *architectural register commit*
+instead, which makes timer programs time-model-independent (the same program
+point on every preset, superscalar included).
+
+### SOUND — `0x0010_6000`
+
+| Offset | Register | Access | Meaning |
+|---|---|---|---|
+| `0x00` | `MASTER` | RW | bit 0 enable, bits 1–4 volume |
+| `0x10 + 0x10·n` | `PERIOD` | RW | channel *n* half-period in units |
+| `0x14 + 0x10·n` | `VOLUME` | RW | 0–15 |
+| `0x18 + 0x10·n` | `CTRL` | RW | bit 4 gate (writing 1 retriggers) |
+| `0x1C + 0x10·n` | `DURATION` | RW | units until the gate clears; 0 = forever |
+
+Channels 0–3. The registers are the whole architectural interface: the browser
+synthesizes square waves from them **only during Play** (a user gesture, which
+satisfies autoplay policy). Frequency ≈ `1e6 / PERIOD` Hz.
+
+### DISPLAY — `0x0010_7000`
+
+| Offset | Register | Access | Meaning |
+|---|---|---|---|
+| `0x00` | `CTRL` | RW | bit 0 enable, bit 1 select FB1, bit 2 vblank IRQ |
+| `0x04` | `STATUS` | RO | bit 0 vblank |
+| `0x08` | `FRAME` | RO | frame counter |
+| `0x0C` | `SCROLL_X` | RW | present scroll offset |
+| `0x10` | `SCROLL_Y` | RW | |
+| `0x14` | `FRAME_CYCLES` | RW | cycles per frame (default 1000) |
+| `0x100..0x4FF` | `PALETTE[0..255]` | RW | `0x00RRGGBB`, palette index 0 is transparent *for sprites* |
+| `0x800..0x9FF` | `OAM[0..31]` | RW | 4 words per sprite: `X, Y, TILE, ATTR` |
+
+Framebuffer: 128×96 pixels, 8 bits per pixel, 4 pixels packed per word
+(low byte = leftmost). `FRAMEBUFFER 0/1` at `0x0011_0000` / `0x0011_4000`,
+3072 words each. Vblank pulses for one cycle every `FRAME_CYCLES`.
+
+Sprites (composited in the UI, no hardware blitter): 8×8 pixels, 4 bits per
+pixel, tile `TILE` uses pattern words `TILE*8 … TILE*8+7` at `0x0011_8000`;
+pixel 0 is transparent; `ATTR` bits: 0 flip-X, 1 flip-Y, 2 reserved, 3 enable.
+Sprites draw in OAM order.
+
+### IRQ controller — `0x0010_0000`
+
+| Offset | Register | Access | Meaning |
+|---|---|---|---|
+| `0x00` | `PENDING` | RO | bit per source |
+| `0x04` | `ENABLE` | RW | bit per source, **bit 31 = global enable** |
+| `0x08` | `STATUS` | RO | bit 0 in service, bit 1 any pending, bits 8–15 current source |
+| `0x10` | `SAVED_PC` | RO | PC the handler will return to |
+| `0x14` | `RET` | W | any write performs the interrupt return |
+| `0x20..0x3C` | `VECTOR[0..7]` | RW | handler address per source (word-aligned) |
+
+Sources, fixed priority (lowest index first): `0` timer0, `1` timer1,
+`2` keyboard, `3` buttons, `4` vblank, `5` sound, `6–7` spare.
+
+Single-cycle and configurable models take **precise interrupts** (the fetch unit
+redirects to the vector, saving the interrupted PC; a store to `RET` restores
+it). One interrupt is in service at a time — no nesting. All other models poll
+the same registers and never take an interrupt, so interrupt code should also
+work as a polling loop if it must run everywhere.
+
+> A tight `BEQ x0, x0, loop` blocks interrupt acceptance forever, because a taken
+> branch has priority at the clock edge. Put a `NOP` (or any non-branch
+> instruction) in the idle loop, as `timer_irq.asm` does.
+
+## Input scripts
+
+`script` entries run *before* the clock edge whose trigger matches:
+
+| Trigger | Fires when |
+|---|---|
+| `{"at": {"cycle": N}}` | wall-clock cycle N (used by the UI for live input) |
+| `{"at": {"pc": N}}` | the fetch group about to issue is `[N, N+4)` — model-independent |
+| `{"at": {"commit": N}}` | N architectural register commits have happened — model-independent |
+
+Payloads (one per event, non-empty):
+
+```json
+{"keyboard": {"key": 65, "down": true}}   // key 0..255; down false = release
+{"buttons": {"mask": 5}}                  // held mask 0..255
+{"seg7": {"digits": [1, 2, 3]}}           // up to 8 values 0..255
+```
+
+While events remain unfired, settle detection keeps the run alive, so a program
+that spins waiting for input gets the full cycle budget instead of being
+declared finished after 64 quiet cycles.
+
+## Demo programs
+
+| File | Shows |
+|---|---|
+| `programs/riscv/devices/seg7_counter.asm` | count 0–15 on the SEG7 indicator |
+| `programs/riscv/devices/buttons_seg7.asm` | mirror the held button mask onto SEG7 |
+| `programs/riscv/devices/keyboard_echo.asm` | PEEK/ACK and nibble echo of a key |
+| `programs/riscv/devices/timer_irq.asm` | periodic TIMER0 interrupt, six handler entries, `RET` |
+| `programs/riscv/devices/display_bands.asm` | palette + framebuffer colour bands |
+| `programs/riscv/devices/display_sprites.asm` | pattern tiles, OAM sprites, flip-X |
+| `programs/riscv/devices/sound_chord.asm` | three gated channels (C5/E5/G5) |
+| `programs/arm/devices/seg7_counter.asm` | same counter on AArch64 |
+| `programs/x86/devices/seg7_counter.asm` | same counter on IA-32 |
+
+All RISC-V demos are parity-checked across the six execution models: with the
+same input script they commit identical registers and data memory, and identical
+device state. The timer demo's IRQ counts are the exception by design — only
+`single_cycle`/`configurable` take interrupts.
+
+## The floating device windows
+
+Click **Devices** in the toolbar to open the launcher, then open any of the seven
+windows. Each is independent — its own floating window with a draggable header,
+native resize (bottom-right corner), a close button, and Escape to close the
+focused one. Windows raise on focus; the launcher closes on an outside click.
+
+- **Display** paints the framebuffer + sprites for the scrubbed cycle and shows
+  a palette strip.
+- **Keyboard**: click the capture area, then type. Keys are appended to the
+  input script at the scrubbed cycle and the run is re-simulated (debounced).
+- **Buttons**: click a button to toggle it into the held mask.
+- **SEG7** renders the eight digits as seven-segment SVGs.
+- **Timers** show count/compare/prescaler with RUN / PER / IRQ / MATCH chips.
+- **Sound** shows the mixer; press Play to hear it (audio is synthesized only
+  while playing).
+- **IRQ** shows global enable, in-service source, saved PC, pending/enable masks,
+  vectors, and a log of takes.
+
+After a plain Run the view jumps to the final cycle when a device window is
+open, so the window shows the end state rather than the pre-run snapshot.
+Scripted input is cleared automatically when you edit the program text.
+
+## Snapshot shape
+
+Per cycle, `dmem.devices` contains `irq`, `timer0`, `timer1`, `keyboard`,
+`buttons`, `seg7`, `sound`, `display`, `inputs` (events applied this cycle), and
+`retired` (architectural word commits). The display is the only device whose
+bulk state is delta-encoded to keep responses bounded:
+
+- `framebuffers[buf].dirty` — `[[word, value], …]` written this cycle
+- `palette_updates`, `pattern_updates` — `[[index, value], …]`
+- `oam` — all 32 words (small, and sprites need it every cycle)
+- `frame_hash` — incremental content hash over framebuffers, palette, OAM, and
+  patterns
+
+The UI replays the deltas from cycle 0, so any scrub position reconstructs the
+exact frame with bounded data per cycle.
+
+## Limitations
+
+- Interrupts are precise on `single_cycle` and `configurable` only; other models
+  poll. This is architectural (fetch-time redirect), not a bug.
+- `x86/superscalar` remains illustrative-only, as everywhere else.
+- Word-granular access only; no byte or halfword MMIO.
+- The cache never sees device traffic (the bus masks those lanes), so MMIO is
+  uncached on every model.
+- Sound is presentation-only; timing/quality depends on the browser audio
+  backend, and the register state is the authoritative model.

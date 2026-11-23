@@ -113,7 +113,7 @@ cheap to build on every ISA with existing encoders:
 
 | ISA | construction |
 |---|---|
-| RISC-V | `LUI rd, 0x100` (or the compiler's automatic `LUI`+`ADDI` for `p = 0x100500`) |
+| RISC-V | `LUI rd, 0x100` (fixed addresses such as SEG7 `0x0010_5000` need only `LUI rd, 0x105`) |
 | ARM | `MOVZ Xd, 0x100000` — the assembler's two-operand `MOVZ` picks `hw=1` automatically |
 | x86 | `MOV eax, 0x00100000` (5 bytes) |
 
@@ -239,7 +239,7 @@ word `y*32 + (x >> 2)`, byte `x & 3` (little-endian). Two buffers; `fb_sel`
 chooses the one presented, giving flicker-free double buffering.
 
 Sprites: 32 entries, 8×8, 4 bpp from `SPRITE_PATTERNS` (256 tiles, 32 bytes
-each), attr bits = flip-x, flip-y, priority, enable. Compositing is
+each), attr bits = flip-x, flip-y, reserved (bit 2), enable. Compositing is
 **client-side** from the framebuffer + OAM + pattern memory. There is no
 hardware blitter in the simulator: "sprite hardware" here is a documented,
 deterministic layer model, and `frame_hash` covers the composed pixels so
@@ -257,8 +257,8 @@ Verified against the current compiler:
 
 ```c
 int main() {
-    int seg7 = 0x100500;          /* SEG7 DIGITS[0] */
-    int btn  = 0x100400;          /* BUTTONS STATE   */
+    int seg7 = 0x105000;          /* SEG7 DIGITS[0]  */
+    int btn  = 0x104000;          /* BUTTONS STATE   */
     int i;
     for (i = 0; i < 16; i = i + 1) {
         *seg7 = i;
@@ -268,9 +268,10 @@ int main() {
 }
 ```
 
-compiles (RISC-V) to `LUI t0, 256` / `ADDI t0, t0, 1280` / `SW t0, 0(t1)`, and
-the same shape works on ARM and x86. Hand-written assembly examples for each
-ISA will live in `programs/devices/`.
+compiles (RISC-V) to `LUI t0, 0x105` / `LUI t0, 0x104` for the two MMIO bases
+and ordinary `SW`/`LW` through those pointers, and the same shape works on ARM
+and x86. Hand-written assembly demo programs for every device live in
+`programs/<isa>/devices/`.
 
 Practical notes for programs:
 
@@ -449,29 +450,39 @@ devices is part of the matrix.
 
 ## 9. UI
 
-A floating, non-blocking **Devices** window (same pattern as the Full Memory
-window: draggable header, native resize, Escape to close) with tabs:
+The device workspace is **one floating, non-blocking window per device**, opened
+from a **Devices** menu in the toolbar (same pattern as the Full Memory window:
+draggable header, native CSS resize, Escape to close, z-order on focus). Each
+window can be opened and closed independently:
 
 - **Display** — `<canvas>` 512×384 scaled from 128×96; renders FB, palette,
   sprites (composited from OAM + patterns) for the scrubbed cycle. Clicking
-  the canvas does not inject input; input comes from the keyboard/button tabs.
+  the canvas does not inject input; input comes from the keyboard/button
+  windows.
 - **Keyboard** — a focusable area that captures keydown/keyup and turns them
   into script events; a QWERTY map is documented in the help popover.
-- **Buttons** — 8 labelled buttons, press/release maps to the button mask.
+- **Buttons** — 8 labelled buttons; a click toggles that button in the held
+  mask (injected as a script event).
 - **SEG7** — seven-segment rendering of the 8 digits.
 - **Sound** — mixer panel, muted by default, WebAudio synthesis during live
-  playback only.
-- **Timers / IRQ** — counters, compare values, pending/enable masks, a
-  short IRQ log (source, cycle, saved PC) so "with and without interrupts" is
-  observable side by side.
+  playback only (the Play click is the audio gesture).
+- **Timers** — one card per timer with count / compare / prescaler, run and
+  match chips, and a progress bar.
+- **IRQ** — global enable, in-service source, saved PC, takes/returns, the
+  pending/enable masks per source, vectors, and a short IRQ log so "with and
+  without interrupts" is observable side by side.
 
-Live input flow: the client keeps an event log (`{at: {cycle: N}}` plus the
-current edited program), re-POSTs `/simulate` on every input, and resumes
-playback at the cycle it was showing. Runs are milliseconds, so this stays
-snappy without a `/step` endpoint. Device state arrives per cycle, so scrubbing
-shows historical device state, exactly like the memory window.
+Live input flow: the windows keep an event log (`{at: {cycle: N}}` plus the
+current edited program), re-POST `/simulate` on every input (debounced), and
+land on the new final cycle so the effect is visible; the log resets when the
+program text changes. Runs are milliseconds, so this stays snappy without a
+`/step` endpoint. Device state arrives per cycle — framebuffers as dirty
+`[word, value]` deltas replayed from cycle 0 — so scrubbing shows historical
+device state, exactly like the memory window.
 
-The Program Lab gets the 7-seg and display tabs read-only in the first cut;
+A plain Run with any device window open jumps to the final cycle (the window is
+otherwise showing the pre-run, empty snapshot). The Program Lab gets the 7-seg
+and display windows read-only in the first cut;
 interactive input lands in the main simulator first.
 
 ---

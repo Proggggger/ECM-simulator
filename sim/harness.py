@@ -440,6 +440,10 @@ def main(argv=None) -> int:
     src.add_argument("--hex-words", metavar="CSV", help="comma-separated hex/int program")
     src.add_argument("--demo", action="store_true", help="use the ISA demo program (default)")
     ap.add_argument("--json", action="store_true", help="emit JSON instead of a text report")
+    ap.add_argument("--devices", action="store_true",
+                    help="enable the memory-mapped device bank (MMIO at 0x0010_0000)")
+    ap.add_argument("--timer-clock", choices=["cycles", "commits"], default="cycles",
+                    help="device timer timebase (default: cpu cycles)")
     ap.add_argument("--list-presets", action="store_true", help="list presets and exit")
     args = ap.parse_args(argv)
 
@@ -453,8 +457,10 @@ def main(argv=None) -> int:
         key = resolve_preset(args.isa, args.model, args.preset)
         src_kw, src_val = _read_program_arg(args)
         kwargs = {src_kw: src_val} if src_kw else {}
+        dev = {"enabled": True, "timer_clock": args.timer_clock} if args.devices else None
         res = simulate(preset=key, cycles=args.cycles, branch_predictor=args.predictor,
-                       prediction_stage=args.stage, num_lanes=args.lanes, **kwargs)
+                       prediction_stage=args.stage, num_lanes=args.lanes,
+                       devices=dev, **kwargs)
     except (HarnessError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -463,7 +469,11 @@ def main(argv=None) -> int:
         return 1
 
     if args.json:
-        print(json.dumps(res.summary(), indent=2))
+        out = res.summary()
+        if res.devices is not None:
+            out["devices_enabled"] = True
+            out["device_summary"] = res.device_summary
+        print(json.dumps(out, indent=2))
         return 0
 
     s = res.summary()
@@ -481,6 +491,14 @@ def main(argv=None) -> int:
             print(f"  [0x{addr:04x}] = {val}  (0x{val & 0xFFFFFFFF:08x})")
     else:
         print("  (all zero)")
+    if res.devices is not None:
+        d = res.device_summary
+        print("devices:")
+        print(f"  frame_hash : 0x{d['frame_hash'] & 0xFFFFFFFFFFFFFFFF:016x}"
+              f"  (frame {d['frame']})")
+        print(f"  irq        : {d['irq_takes']} takes / {d['irq_returns']} returns")
+        print("  seg7       : " + " ".join(f"{x & 0xF:x}" for x in res.devices.seg7.digits))
+        print(f"  inputs     : {d['input_events']} scripted event(s)")
     return 0
 
 

@@ -8,6 +8,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/cpu_simulator.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/devices.css') }}">
     <script src="https://d3js.org/d3.v7.min.js"></script>
 </head>
 <body>
@@ -68,6 +69,7 @@
                     </div>
                 </div>
                 <button id="btn-run" class="btn btn--primary">Run</button>
+                <button id="btn-devices" class="btn btn--ghost" title="Memory-mapped devices (display, SEG7, keyboard, buttons, timers, sound, interrupts)">Devices</button>
                 <button id="btn-cheatsheet" class="btn btn--ghost" title="Instruction Reference">?</button>
                 <a href="{{ url_for('program_lab') }}" class="btn btn--ghost" title="Program Lab: the compiler-first Translation Bench (Core-C &rarr; assembly, cross-machine race)" style="text-decoration:none">Lab &#8599;</a>
             </div>
@@ -433,6 +435,80 @@
                 <pre id="fullmem-grid" class="fullmem-grid"></pre>
             </div>
         </div>
+
+        <!-- Devices launcher: one floating window per device -->
+        <div id="device-launcher" class="device-launcher" hidden>
+            <h2>Devices</h2>
+            <p>Memory-mapped I/O at <code>0x0010_0000</code>. Open a floating
+               window per device. Keyboard and button input is injected at the
+               scrubbed cycle and the program is re-simulated, so the whole
+               trace stays replayable.</p>
+            <div class="device-launcher__grid">
+                <button class="device-launcher__item" data-device="display">Display <small>FB + sprites</small></button>
+                <button class="device-launcher__item" data-device="seg7">SEG7 <small>8 digits</small></button>
+                <button class="device-launcher__item" data-device="keyboard">Keyboard <small>FIFO</small></button>
+                <button class="device-launcher__item" data-device="buttons">Buttons <small>8 inputs</small></button>
+                <button class="device-launcher__item" data-device="timers">Timers <small>2 counters</small></button>
+                <button class="device-launcher__item" data-device="sound">Sound <small>4 channels</small></button>
+                <button class="device-launcher__item" data-device="irq">Interrupts <small>IRQ</small></button>
+            </div>
+            <div class="device-launcher__foot">
+                <label title="Timers advance one unit per CPU cycle or per committed write (the same program point on every model)">
+                    <input type="checkbox" id="device-timer-commits"> timer clock: commits
+                </label>
+                <button id="btn-device-reset-inputs" class="btn btn--sm">Clear inputs</button>
+            </div>
+        </div>
+
+        <div id="devwin-display" class="device-window" style="left:300px;top:96px;width:470px;height:440px">
+            <div class="device-window__header" data-drag>
+                <h2>Display</h2><span class="device-window__badge" data-badge></span>
+                <button class="device-window__close" data-close title="Close">&times;</button>
+            </div>
+            <div class="device-window__body" data-body></div>
+        </div>
+        <div id="devwin-seg7" class="device-window" style="left:800px;top:96px;width:360px;height:230px">
+            <div class="device-window__header" data-drag>
+                <h2>SEG7 Indicator</h2><span class="device-window__badge" data-badge></span>
+                <button class="device-window__close" data-close title="Close">&times;</button>
+            </div>
+            <div class="device-window__body" data-body></div>
+        </div>
+        <div id="devwin-keyboard" class="device-window" style="left:300px;top:560px;width:390px;height:310px">
+            <div class="device-window__header" data-drag>
+                <h2>Keyboard</h2><span class="device-window__badge" data-badge></span>
+                <button class="device-window__close" data-close title="Close">&times;</button>
+            </div>
+            <div class="device-window__body" data-body></div>
+        </div>
+        <div id="devwin-buttons" class="device-window" style="left:720px;top:350px;width:340px;height:270px">
+            <div class="device-window__header" data-drag>
+                <h2>Buttons</h2><span class="device-window__badge" data-badge></span>
+                <button class="device-window__close" data-close title="Close">&times;</button>
+            </div>
+            <div class="device-window__body" data-body></div>
+        </div>
+        <div id="devwin-timers" class="device-window" style="left:1090px;top:96px;width:400px;height:320px">
+            <div class="device-window__header" data-drag>
+                <h2>Timers</h2><span class="device-window__badge" data-badge></span>
+                <button class="device-window__close" data-close title="Close">&times;</button>
+            </div>
+            <div class="device-window__body" data-body></div>
+        </div>
+        <div id="devwin-sound" class="device-window" style="left:800px;top:340px;width:370px;height:310px">
+            <div class="device-window__header" data-drag>
+                <h2>Sound</h2><span class="device-window__badge" data-badge></span>
+                <button class="device-window__close" data-close title="Close">&times;</button>
+            </div>
+            <div class="device-window__body" data-body></div>
+        </div>
+        <div id="devwin-irq" class="device-window" style="left:1090px;top:440px;width:430px;height:350px">
+            <div class="device-window__header" data-drag>
+                <h2>Interrupts</h2><span class="device-window__badge" data-badge></span>
+                <button class="device-window__close" data-close title="Close">&times;</button>
+            </div>
+            <div class="device-window__body" data-body></div>
+        </div>
     </div>
 
     <!-- Program Lab handoff: /lab stores a one-shot payload ("Open in
@@ -465,6 +541,7 @@
     <script src="{{ url_for('static', filename='js/layouts/superscalar.js') }}"></script>
     <script src="{{ url_for('static', filename='js/layouts/ooo.js') }}"></script>
     <script src="{{ url_for('static', filename='js/cpu_simulator.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/devices_ui.js') }}"></script>
     <script src="{{ url_for('static', filename='js/compiler_tab.js') }}"></script>
 </body>
 </html>

@@ -403,7 +403,8 @@ class TestSimpleFetch(unittest.TestCase):
         f.evaluate()
         self.assertEqual(f["pc_out"], 0x100)
         self.assertEqual(f["pc4_out"], 0x104)
-        self.assertEqual(f.get_state(), {"pc": "0x00000100", "pc4": "0x00000104"})
+        self.assertEqual(f.get_state(), {"pc": "0x00000100", "pc4": "0x00000104",
+                                         "irq_taken": 0})
 
     def test_default_reset_pc_is_zero(self):
         f = SimpleFetch()

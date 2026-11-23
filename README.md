@@ -46,6 +46,13 @@ instructions, RV32E rejects x16+).
   Lab** provides source-level stepping (into / over / out), breakpoints on C
   lines, a call-stack breadcrumb, and a `print()` console — showing exactly how
   compiled C flows through the pipeline.
+- **Memory-mapped devices**: an optional MMIO bank (SEG7, buttons, keyboard,
+  two timers, sound, a 128×96 framebuffer display with palette/OAM sprites, and
+  an 8-source interrupt controller) decoded ahead of the RAM wrap. Each device
+  has its own floating, closable window — keyboard/button input is injected back
+  into the run at the scrubbed cycle, and timer interrupts are precise on the
+  single-cycle and configurable models. Demo programs in
+  `programs/*/devices/`; see [DEVICES.md](DEVICES.md).
 - **Cross-model "Compile & Race"** grid: cycles-to-completion for the same
   program across every ISA and execution model, parity-checked against a
   single-cycle oracle.

@@ -42,7 +42,7 @@ On Windows without `python3`, use `python` or `venv/Scripts/python.exe`.
 | Path | Purpose |
 |---|---|
 | `sim/component/` | Framework: `Port`, `ComponentBase`, `Wire`, `CPU`, `CPUBuilder`, topology export |
-| `sim/components/` | Hardware blocks by family: `alu/`, `branch/` (+ predictors), `fetch/`, `memory/` (+ `cache/`), `multicycle/`, `pipeline/`, `ooo/`, `regfile/`, `superscalar/`, `writeback/` |
+| `sim/components/` | Hardware blocks by family: `alu/`, `branch/` (+ predictors), `devices/` (MMIO bank + bus), `fetch/`, `memory/` (+ `cache/`), `multicycle/`, `pipeline/`, `ooo/`, `regfile/`, `superscalar/`, `writeback/` |
 | `sim/isa/<isa>/` | Per-ISA `config.py`, `constants.py`, `decoder_component.py`, and `presets/<model>.py` (each exports `build()`) |
 | `sim/compiler/` | Core-C lexer → parser → AST → per-ISA codegen (`codegen/riscv.py`, `arm.py`, `x86.py`) |
 | `sim/assembler/` | Two-pass per-ISA assemblers + `cheatsheet.py` |
@@ -253,6 +253,24 @@ example programs before inventing syntax.
 - GPU: only `sim/gpu/config.py` (`GPUSpec`) exists. `GRAPHICS_DESIGN.md` is the
   approved design; no GPU routes yet.
 
+### Memory-mapped devices (`sim/components/devices/`)
+
+- `DeviceBus` / `MultiPortDeviceBus` decode MMIO **before** the RAM address
+  wrap. Mask the backend's *read* address and *write* channel independently: the
+  OoO model can commit a store to `waddr` while an unrelated load drives `addr`.
+  Merging the two masks corrupts RAM and breaks oracle parity.
+- Device reads must stay side-effect free (the keyboard consumes with an ACK
+  store) — OoO executes loads speculatively.
+- The display clears dirty deltas in `bank.begin_cycle()` at the **start** of a
+  rising edge, not inside `bank.step()`, so the post-edge snapshot carries the
+  cycle's framebuffer writes. A trace-level test pins this.
+- Precise interrupts are wired only for `single_cycle` and `configurable`; the
+  other models poll. A taken branch has edge priority, so idle loops need a NOP.
+- UI: one floating, closable window per device (`ui/static/js/devices_ui.js`,
+  `ui/static/css/devices.css`). A new device needs a template window, a
+  launcher entry, a render function, and a `DEVICES` list entry; input is
+  replayed by re-POSTing `/simulate` with an extended script. See `DEVICES.md`.
+
 ## Testing
 
 - Run from the repo root: `python3 appctl.py test` (≈2,200 test functions in 47
@@ -283,6 +301,9 @@ example programs before inventing syntax.
 ## Further design docs
 
 - `README.md` — user-facing overview and quickstart.
+- `DEVICES.md` — memory-mapped device user guide (address map, registers,
+  input scripts, demo programs, UI windows).
+- `DEVICES_DESIGN.md` — bus/interrupt/display design and the cycle contract.
 - `CACHE_DESIGN.md` — cache status, timing contract, known limits.
 - `CYCLE_EFFICIENCY.md` — pinned cross-model cycle tables and the
   "cycles ≠ time" rationale.

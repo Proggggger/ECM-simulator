@@ -14,6 +14,10 @@ const API = window.CPU_API_URL || '';
 let topology = null;
 let cycleData = [];
 let currentCycle = 0;
+// Set by the device windows before a re-run: the cycle to show once the new
+// trace arrives (the injection point, or the end after a plain input event)
+// instead of jumping back to cycle 0.
+let restoreCycleAfterRun = null;
 let playing = false;
 let playTimer = null;
 let layoutEngine = null;
@@ -202,7 +206,8 @@ function switchInputMode(mode) {
 }
 
 // ── Examples modal ───────────────────────────────────────────────
-const _EXAMPLE_CATEGORY_ORDER = ['instructions', 'hazards', 'branch_prediction', 'algorithms'];
+const _EXAMPLE_CATEGORY_ORDER = ['instructions', 'hazards', 'branch_prediction',
+                                 'devices', 'algorithms'];
 
 function openExamplesModal() { exampleOverlay.classList.add('active'); }
 function closeExamplesModal() { exampleOverlay.classList.remove('active'); }
@@ -1022,6 +1027,7 @@ function displayCycle(idx) {
     updateMemoryView(state);
     if (fullMemOpen) renderFullMem(state);
     updateCacheView(state);
+    if (window.DevicesUI && DevicesUI.render) DevicesUI.render(state, currentCycle);
 
     if (currentModel === 'pipeline') {
         updatePipelineView(state);
@@ -2501,6 +2507,12 @@ async function runSimulation() {
     if (currentModel === 'configurable') body.cycle_costs = cfgCosts();
     const cacheCfg = cacheRequestConfig();
     if (cacheCfg) body.cache = cacheCfg;
+    // Any open device window opts the run into the MMIO bus (and re-plays the
+    // scripted keyboard/button events accumulated so far).
+    if (window.DevicesUI && DevicesUI.requestSpec) {
+        const devSpec = DevicesUI.requestSpec();
+        if (devSpec) body.devices = devSpec;
+    }
 
     const bpValue = bpSel.value;
     if (bpValue) {
@@ -2532,6 +2544,7 @@ async function runSimulation() {
         if (data.reg_names) currentRegNames = data.reg_names;
 
         cycleData = data.cycles;
+        if (window.DevicesUI && DevicesUI.onRun) DevicesUI.onRun(data);
         if (data.time_model) updateCfgReadout(data.time_model);
         updateCacheReadout(data.cache_stats);
         // Auto mode: report how many cycles the run actually took (and warn
@@ -2555,6 +2568,11 @@ async function runSimulation() {
         showProgramListing();
 
         displayCycle(0);
+        if (restoreCycleAfterRun != null) {
+            const target = Math.min(restoreCycleAfterRun, cycleData.length - 1);
+            restoreCycleAfterRun = null;
+            displayCycle(target);
+        }
     } catch (e) {
         console.error('Simulation failed:', e);
         alert('Simulation failed: ' + e.message);
@@ -2578,14 +2596,17 @@ btnPlay.addEventListener('click', () => {
         playing = false;
         clearInterval(playTimer);
         btnPlay.innerHTML = '&#9654; Play';
+        if (window.DevicesUI && DevicesUI.onPlay) DevicesUI.onPlay(false);
     } else {
         playing = true;
         btnPlay.innerHTML = '&#9646;&#9646; Pause';
+        if (window.DevicesUI && DevicesUI.onPlay) DevicesUI.onPlay(true);
         playTimer = setInterval(() => {
             if (currentCycle >= cycleData.length - 1) {
                 playing = false;
                 clearInterval(playTimer);
                 btnPlay.innerHTML = '&#9654; Play';
+                if (window.DevicesUI && DevicesUI.onPlay) DevicesUI.onPlay(false);
                 return;
             }
             displayCycle(currentCycle + 1);
