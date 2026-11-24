@@ -248,20 +248,28 @@ declared finished after 64 quiet cycles.
 | `programs/riscv/devices/display_bands.asm` | palette + framebuffer colour bands |
 | `programs/riscv/devices/display_sprites.asm` | pattern tiles, OAM sprites, flip-X |
 | `programs/riscv/devices/sound_chord.asm` | three gated channels (C5/E5/G5) |
-| `programs/rv32e/devices/*.asm` | the same seven demos on the 16-register RV32E profile |
-| `programs/rv32im/devices/*.asm` | the same seven demos on RV32IM |
-| `programs/rv32em/devices/*.asm` | the same seven demos on RV32EM |
+| `programs/riscv/devices/infinite_bands.asm` | eight bands recoloured from an xorshift PRNG forever |
+| `programs/riscv/devices/sprite_buttons.asm` | OAM sprite driven by BUTTONS 0–3 (left/right/up/down) |
+| `programs/rv32e/devices/*.asm` | the same nine demos on the 16-register RV32E profile |
+| `programs/rv32im/devices/*.asm` | the same nine demos on RV32IM |
+| `programs/rv32em/devices/*.asm` | the same nine demos on RV32EM |
 | `programs/arm/devices/seg7_counter.asm` | same counter on AArch64 |
 | `programs/x86/devices/seg7_counter.asm` | same counter on IA-32 |
 | `programs/c/devices_seg7_counter.c` | Core-C: count 0–15 through `poke()` |
 | `programs/c/devices_buttons_seg7.c` | Core-C: held button mask -> SEG7 |
 | `programs/c/devices_keyboard_echo.c` | Core-C: `peek()`/ACK a key, echo both nibbles |
 | `programs/c/devices_display_bands.c` | Core-C: palette + colour bands (needs ~3k cycles on ARM/x86) |
+| `programs/c/devices_infinite_bands.c` | Core-C: bands recoloured forever (drifts colours; never settles) |
+| `programs/c/devices_sprite_buttons.c` | Core-C: `peek()` BUTTONS, move/clamp an OAM sprite |
 
-All RISC-V demos are parity-checked across the six execution models: with the
-same input script they commit identical registers and data memory, and identical
-device state. The timer demo's IRQ counts are the exception by design — only
-`single_cycle`/`configurable` take interrupts. The compiled Core-C demos run on
+All bounded RISC-V demos are parity-checked across the six execution models:
+with the same input script they commit identical registers and data memory, and
+identical device state. The two infinite demos (`infinite_bands`,
+`sprite_buttons`) are smoke-tested on every model instead — they never settle,
+so a fixed cycle count retires a different number of instructions per model and
+their device state is pinned per model, not across models. The timer demo's IRQ
+counts are the exception by design — only `single_cycle`/`configurable` take
+interrupts. The compiled Core-C demos run on
 every ISA profile and are parity-checked on
 `single_cycle`/`multicycle`/`configurable`/`pipeline` (compiled RISC-V/ARM code
 inherits the documented OoO link-register gap, so `ooo` is out of scope there).

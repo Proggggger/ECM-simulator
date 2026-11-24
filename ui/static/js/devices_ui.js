@@ -635,8 +635,8 @@
         if (strip) {
             Array.from(strip.children).forEach((el, i) => {
                 const c = pal[i] >>> 0;
-                el.style.background = 'rgb(' + (c & 0xFF) + ','
-                    + ((c >>> 8) & 0xFF) + ',' + ((c >>> 16) & 0xFF) + ')';
+                el.style.background = 'rgb(' + ((c >>> 16) & 0xFF) + ','
+                    + ((c >>> 8) & 0xFF) + ',' + (c & 0xFF) + ')';
             });
         }
         return active;

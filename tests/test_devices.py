@@ -366,6 +366,65 @@ def test_display_sprites_demo_parity_all_models():
     assert len(pat) == 16 and pat[0] == [0, 0x11111111]
 
 
+def test_infinite_bands_demo_recolours_the_palette_forever():
+    r = _run_demo("riscv/devices/infinite_bands.asm", "single_cycle",
+                  cycles=1500, until_stable=False)
+    updates = [u for c in r.cycles
+               for u in c["dmem"]["devices"]["display"]["palette_updates"]]
+    assert len(updates) > 8
+    assert all(i >= 1 for i, _ in updates)     # palette[0] stays the backdrop
+    fb = [w for c in r.cycles
+          for w in c["dmem"]["devices"]["display"]["framebuffers"][0]["dirty"]]
+    assert fb[0] == [0, 0x01010101]
+    assert fb[-1][0] > fb[0][0]                # painting moves down the screen
+    # The palette keeps changing, so the frame hash never settles.
+    hashes = {c["dmem"]["devices"]["display"]["frame_hash"]
+              for c in r.cycles[-200:]}
+    assert len(hashes) > 20
+
+
+def test_infinite_bands_demo_runs_on_every_model():
+    for model in MODELS:
+        r = _run_demo("riscv/devices/infinite_bands.asm", model,
+                      cycles=600, until_stable=False)
+        d = r.cycles[-1]["dmem"]["devices"]["display"]
+        assert d["frame_hash"] != 0, model
+
+
+def test_sprite_buttons_demo_runs_on_every_model():
+    spec = {"script": [{"at": {"pc": 8}, "buttons": {"mask": 2}}]}
+    for model in MODELS:
+        r = _run_demo("riscv/devices/sprite_buttons.asm", model,
+                      devices=spec, cycles=800, until_stable=False)
+        oam = r.cycles[-1]["dmem"]["devices"]["display"]["oam"]
+        assert oam[3] == 8, model          # sprite 0 enabled
+        assert oam[0] > 56, model          # "right" was held
+
+
+def test_sprite_buttons_demo_moves_and_clamps():
+    asm = open(os.path.join(PROGRAMS,
+                            "riscv/devices/sprite_buttons.asm")).read()
+    script = [{"at": {"cycle": 50}, "buttons": {"mask": 2}},
+              {"at": {"cycle": 500}, "buttons": {"mask": 0}}]
+    r = simulate(preset="riscv/single_cycle", asm=asm, cycles=800,
+                 devices={"script": script}, until_stable=False)
+    xs = [c["dmem"]["devices"]["display"]["oam"][0] for c in r.cycles]
+    ys = [c["dmem"]["devices"]["display"]["oam"][1] for c in r.cycles]
+    assert 56 in xs and xs[-1] > 56 and max(xs) <= 120
+    assert ys[-1] == 44 and max(ys) == 44      # only "right" was held
+    pals = [u for c in r.cycles
+            for u in c["dmem"]["devices"]["display"]["palette_updates"]]
+    assert [1, 0x00FFE066] in pals             # sprite colour is programmed
+    assert [0, 0x11111111] in [u for c in r.cycles
+                               for u in c["dmem"]["devices"]["display"]["pattern_updates"]]
+
+    held = simulate(preset="riscv/single_cycle", asm=asm, cycles=6000,
+                    devices={"script": [{"at": {"cycle": 10},
+                                         "buttons": {"mask": 2}}]},
+                    until_stable=False)
+    assert held.cycles[-1]["dmem"]["devices"]["display"]["oam"][0] == 120
+
+
 def test_sound_chord_demo_parity_all_models():
     base = None
     for model in MODELS:
@@ -441,6 +500,8 @@ DEMO_INPUT = {
     "buttons_seg7": {"script": [{"at": {"pc": 8}, "buttons": {"mask": 5}}]},
     "keyboard_echo": {"script": [{"at": {"pc": 8},
                                   "keyboard": {"key": 0x5A, "down": True}}]},
+    "sprite_buttons": {"script": [{"at": {"pc": 8},
+                                   "buttons": {"mask": 2}}]},
 }
 
 
@@ -455,7 +516,8 @@ def _device_sig(r):
 
 @pytest.mark.parametrize("demo", ["seg7_counter", "buttons_seg7",
                                   "keyboard_echo", "display_bands",
-                                  "display_sprites", "sound_chord"])
+                                  "display_sprites", "sound_chord",
+                                  "infinite_bands", "sprite_buttons"])
 @pytest.mark.parametrize("isa", ("rv32e", "rv32im", "rv32em"))
 def test_variant_device_demos_match_riscv(isa, demo):
     spec = DEMO_INPUT.get(demo)
@@ -532,6 +594,31 @@ def test_c_display_bands_demo_matches_asm_frame(isa):
     r = compile_and_simulate(isa, "single_cycle", src, cycles=4000,
                              devices={"enabled": True}, until_stable=True)
     assert r.cycles[-1]["dmem"]["devices"]["display"]["frame_hash"] == base_hash
+
+
+@pytest.mark.parametrize("isa", RISCV_PROFILES)
+def test_c_infinite_bands_demo_recolours_palette(isa):
+    src = open(os.path.join(C_DEMOS, "devices_infinite_bands.c")).read()
+    r = compile_and_simulate(isa, "single_cycle", src, cycles=4000,
+                             devices={"enabled": True}, until_stable=False)
+    ups = [u for c in r.cycles
+           for u in c["dmem"]["devices"]["display"]["palette_updates"]]
+    assert len(ups) >= 3 and all(i >= 1 for i, _ in ups)
+
+
+@pytest.mark.parametrize("isa", ALL_ISAS)
+def test_c_sprite_buttons_demo_tracks_buttons(isa):
+    src = open(os.path.join(C_DEMOS, "devices_sprite_buttons.c")).read()
+    spec = {"enabled": True,
+            "script": [{"at": {"cycle": 100}, "buttons": {"mask": 2}},
+                       {"at": {"cycle": 2000}, "buttons": {"mask": 0}}]}
+    r = compile_and_simulate(isa, "single_cycle", src, cycles=3000,
+                             devices=spec, until_stable=False)
+    xs = [c["dmem"]["devices"]["display"]["oam"][0] for c in r.cycles]
+    assert 56 in xs and xs[-1] > 56 and max(xs) <= 120
+    pals = [u for c in r.cycles
+            for u in c["dmem"]["devices"]["display"]["palette_updates"]]
+    assert [1, 0x00FFE066] in pals
 
 
 @pytest.mark.parametrize("isa", RISCV_PROFILES)
@@ -631,4 +718,4 @@ def test_api_examples_list_device_demos(client, isa):
     names = {item["name"] for item in devices["items"]}
     assert {"seg7_counter", "keyboard_echo", "buttons_seg7",
             "display_bands", "display_sprites", "timer_irq",
-            "sound_chord"} <= names
+            "sound_chord", "infinite_bands", "sprite_buttons"} <= names
