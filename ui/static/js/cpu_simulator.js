@@ -160,6 +160,7 @@ const btnCloseExamples = document.getElementById('btn-close-examples');
 
 // ── Examples state ───────────────────────────────────────────────
 let examplesCatalog = null;  // cached catalog (all ISAs)
+let cExamplesCatalog = null; // cached Core-C samples (Source (C) mode)
 
 // ── Layout constants for fallback auto-layout ────────────────────
 const NODE_W = 150;
@@ -213,6 +214,22 @@ function openExamplesModal() { exampleOverlay.classList.add('active'); }
 function closeExamplesModal() { exampleOverlay.classList.remove('active'); }
 
 btnLoadExample.addEventListener('click', async () => {
+    if (currentInputMode === 'c') {
+        // Source (C) mode: the editor holds Core-C, so offer the Core-C
+        // samples (including the memory-mapped-device demos) instead of asm.
+        if (!cExamplesCatalog) {
+            try {
+                const res = await fetch(`${API}/compiler/examples`);
+                cExamplesCatalog = ((await res.json()).items) || [];
+            } catch (err) {
+                console.error('Failed to load Core-C examples:', err);
+                return;
+            }
+        }
+        renderExampleModal();
+        openExamplesModal();
+        return;
+    }
     if (!examplesCatalog) {
         try {
             const res = await fetch(`${API}/examples`);
@@ -328,6 +345,10 @@ if (btnCompare) btnCompare.addEventListener('click', runComparison);
 
 function renderExampleModal() {
     exampleContent.innerHTML = '';
+    if (currentInputMode === 'c') {
+        renderCExampleModal();
+        return;
+    }
     const isaCat = examplesCatalog[currentISA];
     if (!isaCat) {
         exampleContent.innerHTML = '<div style="padding:18px;color:var(--text-muted);font-size:0.82rem;text-align:center;">No examples available for this ISA</div>';
@@ -347,6 +368,52 @@ function renderExampleModal() {
             btn.addEventListener('click', () => loadExample(item.file));
             exampleContent.appendChild(btn);
         }
+    }
+}
+
+function renderCExampleModal() {
+    const devices = [];
+    const others = [];
+    for (const ex of (cExamplesCatalog || [])) {
+        (/^devices_/.test(ex.name) ? devices : others).push(ex);
+    }
+    const addSection = (label, items) => {
+        if (!items.length) return;
+        const header = document.createElement('div');
+        header.className = 'example-modal__category';
+        header.textContent = label;
+        exampleContent.appendChild(header);
+        for (const ex of items) {
+            const btn = document.createElement('button');
+            btn.className = 'example-modal__item';
+            btn.textContent = ex.label;
+            if (ex.description) btn.title = ex.description;
+            btn.addEventListener('click', () => loadCExample(ex.name));
+            exampleContent.appendChild(btn);
+        }
+    };
+    addSection('Devices (Core-C)', devices);
+    addSection('Core-C Examples', others);
+}
+
+async function loadCExample(name) {
+    closeExamplesModal();
+    try {
+        const res = await fetch(`${API}/compiler/examples/${name}`);
+        const data = await res.json();
+        if (data.error) {
+            console.error('Example load error:', data.error);
+            return;
+        }
+        switchInputMode('c');
+        if (window.CompilerTab && CompilerTab.loadSource) {
+            CompilerTab.loadSource(data.content);
+        } else {
+            progInput.value = data.content;
+        }
+        hideProgramListing();
+    } catch (err) {
+        console.error('Failed to load Core-C example:', err);
     }
 }
 
@@ -2569,7 +2636,12 @@ async function runSimulation() {
 
         displayCycle(0);
         if (restoreCycleAfterRun != null) {
-            const target = Math.min(restoreCycleAfterRun, cycleData.length - 1);
+            // 'end' = land on the new trace's last cycle (input injection and
+            // post-run window opens); a number = an explicit cycle. A plain
+            // Run clears nothing here and stays at 0 so stepping works.
+            const target = restoreCycleAfterRun === 'end'
+                ? cycleData.length - 1
+                : Math.min(restoreCycleAfterRun, cycleData.length - 1);
             restoreCycleAfterRun = null;
             displayCycle(target);
         }

@@ -141,19 +141,28 @@ class DeviceBus(ComponentBase):
         # after this edge reports exactly the stores committed during it.
         self.bank.begin_cycle()
         eff = self.effective_addr()
-        if self["wen"] and self.bank.contains(eff):
+        write_mmio = bool(self["wen"] and self.bank.contains(eff))
+        if write_mmio:
             self.bank.write(eff, self["wdata"])
+        # The commit gates (gate_mem_wen) come AFTER dmem in the eval order,
+        # so the port copy taken during evaluate() can be one settle behind.
+        # A plain backend reads its own ports at this edge and would otherwise
+        # commit a stale `wen`/`wdata` — silently dropping RAM stores on the
+        # configurable model. Hand it the final values now.
+        self._drive_backend(self.bank.contains(self["addr"]), write_mmio)
         # The fetch unit decides at the clock edge (branch/stall precedence),
         # so ask it directly rather than trusting its phase-1 combinational
         # output. `pc4_out` still holds the abandoned sequential PC because
-        # fetch.rising_edge updates the internal PC only.
+        # fetch.rising_edge updates the internal PC only. Likewise recompute
+        # the RET decode from the settled inputs, not the stale port.
         fetch = getattr(self, "_fetch", None)
         take = bool(fetch["irq_taken"]) if fetch is not None else bool(self["irq_ack"])
-        if take and not self["ret_req"]:
+        ret_req = write_mmio and (eff - 0x0010_0000) == 0x14
+        if take and not ret_req:
             pc = int(fetch["pc4_out"]) if fetch is not None else int(self["irq_pc"])
             self.bank.take_irq(pc)
         # The RAM backend still needs its clock (and the cache its statistics);
-        # its ports were driven with the MMIO lane masked out in evaluate().
+        # its ports were driven with the MMIO lane masked out above.
         self._backend.rising_edge()
         self.bank.step()
 
@@ -261,18 +270,24 @@ class MultiPortDeviceBus(ComponentBase):
     # ── clocked ──────────────────────────────────────────────────────
     def rising_edge(self):
         self.bank.begin_cycle()
+        b = self._backend
         seen = None
         for i in range(self.num_lanes):
-            if not self[f"mem_write_{i}"]:
-                continue
             addr = int(self[f"addr_{i}"])
-            if not self.bank.contains(addr):
-                continue
-            if seen is not None:
-                self._conflicts += 1
-            seen = addr
-            self.bank.write(addr, self[f"wdata_{i}"])
-        self._backend.rising_edge()
+            mmio = self.bank.contains(addr)
+            write_mmio = bool(self[f"mem_write_{i}"]) and mmio
+            if write_mmio:
+                if seen is not None:
+                    self._conflicts += 1
+                seen = addr
+                self.bank.write(addr, self[f"wdata_{i}"])
+            # See DeviceBus.rising_edge: lane ports can settle after this bus
+            # in phase 1, so re-drive the backend with the final values.
+            b[f"addr_{i}"] = 0 if mmio else addr
+            b[f"wdata_{i}"] = self[f"wdata_{i}"]
+            b[f"mem_read_{i}"] = 0 if mmio else self[f"mem_read_{i}"]
+            b[f"mem_write_{i}"] = 0 if write_mmio else self[f"mem_write_{i}"]
+        b.rising_edge()
         self.bank.step()
 
     # ── snapshot ─────────────────────────────────────────────────────

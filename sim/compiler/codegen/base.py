@@ -778,6 +778,28 @@ class CodeGenBase:
         self.emit(f"{end_lbl}:")
 
     def _gen_call(self, expr: ast.Call) -> None:
+        # Builtin: peek(addr) / poke(addr, value) — raw word load / store.
+        # The language has no casts, so this is how a program reaches the
+        # memory-mapped device window (and any fixed address). Reads have no
+        # side effects; a user-defined function shadows the builtin.
+        if expr.name == "peek" and expr.name not in self.funcs:
+            if len(expr.args) != 1:
+                raise CompilerError("peek() takes exactly one argument",
+                                    expr.line)
+            self._gen_expr(expr.args[0])      # acc = address
+            self.emit_load_at_acc()           # acc = mem[acc]
+            return
+        if expr.name == "poke" and expr.name not in self.funcs:
+            if len(expr.args) != 2:
+                raise CompilerError("poke() takes exactly two arguments",
+                                    expr.line)
+            addr_tmp = self.ctx.push_temp()
+            self._gen_expr(expr.args[0])      # acc = address
+            self.emit_store_slot(addr_tmp)
+            self._gen_expr(expr.args[1])      # acc = value
+            self.emit_store_at_slot_addr(addr_tmp)   # mem[tmp] = acc
+            self.ctx.pop_temp()
+            return
         # Builtin: print(expr) — evaluate into the accumulator and store it at
         # PRINT_ADDR (the UI terminal replays those stores as console output).
         # A user-defined function named 'print' shadows the builtin.

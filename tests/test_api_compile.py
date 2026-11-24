@@ -113,19 +113,23 @@ class CExamplesAPITest(unittest.TestCase):
 
     def test_catalog_shape_and_known_samples(self):
         items = self._catalog()
-        self.assertGreaterEqual(len(items), 11)
+        self.assertGreaterEqual(len(items), 15)
         names = {it["name"] for it in items}
         for expected in ("sum_to_n", "fib_iter", "gcd", "array_sum",
                          "bubble_sort", "fib_recursive", "collatz",
-                         "logic_ops", "nested_loops"):
+                         "logic_ops", "nested_loops",
+                         "devices_seg7_counter", "devices_display_bands",
+                         "devices_buttons_seg7", "devices_keyboard_echo"):
             self.assertIn(expected, names)
         for it in items:
             for key in ("name", "label", "file", "description", "targets"):
                 self.assertIn(key, it, f"{it.get('name')}: missing '{key}'")
             self.assertTrue(it["file"].endswith(".c"))
             self.assertTrue(it["targets"], f"{it['name']}: empty Targets header")
-            self.assertTrue(set(it["targets"]) <= {"riscv", "arm", "x86"},
-                            f"{it['name']}: bad targets {it['targets']}")
+            self.assertTrue(
+                set(it["targets"]) <= {"riscv", "rv32e", "rv32im",
+                                       "rv32em", "arm", "x86"},
+                f"{it['name']}: bad targets {it['targets']}")
 
     def test_every_catalog_entry_loads_and_compiles_for_its_targets(self):
         for it in self._catalog():

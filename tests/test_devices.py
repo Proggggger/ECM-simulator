@@ -17,7 +17,7 @@ from sim.components.devices import (
     MultiPortDeviceBus, Seg7, Sound, Timer,
 )
 from sim.components.memory.dmem import DataMemory, MultiPortDataMemory
-from sim.harness import build_cpu, simulate
+from sim.harness import build_cpu, compile_and_simulate, simulate
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 PROGRAMS = os.path.join(ROOT, "programs")
@@ -432,6 +432,122 @@ def test_arm_and_x86_seg7_demos():
         assert all(v == 0 for v in r.memory)
 
 
+# ── RISC-V variant profiles and compiled-C demos ─────────────────────
+RISCV_PROFILES = ("riscv", "rv32e", "rv32im", "rv32em")
+ALL_ISAS = ("riscv", "rv32e", "rv32im", "rv32em", "arm", "x86")
+C_DEMOS = os.path.join(PROGRAMS, "c")
+
+DEMO_INPUT = {
+    "buttons_seg7": {"script": [{"at": {"pc": 8}, "buttons": {"mask": 5}}]},
+    "keyboard_echo": {"script": [{"at": {"pc": 8},
+                                  "keyboard": {"key": 0x5A, "down": True}}]},
+}
+
+
+def _device_sig(r):
+    d = r.cycles[-1]["dmem"]["devices"]
+    return (tuple(r.memory), tuple(d["seg7"]["digits"]),
+            d["display"]["frame_hash"], d["buttons"]["state"],
+            tuple(d["keyboard"]["fifo"]), d["sound"]["master"],
+            tuple((c["period"], c["volume"], c["ctrl"])
+                  for c in d["sound"]["channels"]))
+
+
+@pytest.mark.parametrize("demo", ["seg7_counter", "buttons_seg7",
+                                  "keyboard_echo", "display_bands",
+                                  "display_sprites", "sound_chord"])
+@pytest.mark.parametrize("isa", ("rv32e", "rv32im", "rv32em"))
+def test_variant_device_demos_match_riscv(isa, demo):
+    spec = DEMO_INPUT.get(demo)
+    devices = spec if spec is not None else True
+    base = _run_demo(f"riscv/devices/{demo}.asm", "single_cycle", devices=devices)
+    got = _run_demo(f"{isa}/devices/{demo}.asm", "single_cycle", devices=devices)
+    assert _device_sig(got) == _device_sig(base)
+
+
+@pytest.mark.parametrize("isa", ("rv32e", "rv32im", "rv32em"))
+def test_variant_timer_demo_takes_interrupts(isa):
+    base = _run_demo("riscv/devices/timer_irq.asm", "single_cycle",
+                     cycles=400, until_stable=False)
+    got = _run_demo(f"{isa}/devices/timer_irq.asm", "single_cycle",
+                    cycles=400, until_stable=False)
+    assert tuple(got.memory) == tuple(base.memory)
+    assert (got.cycles[-1]["dmem"]["devices"]["irq"]["takes"]
+            == base.cycles[-1]["dmem"]["devices"]["irq"]["takes"] > 5)
+
+
+def test_configurable_ram_stores_commit_behind_the_device_bus():
+    """Regression: ``gate_mem_wen`` settles AFTER ``dmem`` in the eval order.
+
+    DeviceBus used to hand the RAM backend the phase-1 port copy, so on the
+    configurable model the backend latched a stale ``wen``/``wdata`` and RAM
+    stores vanished (compiled Core-C then looped forever on a stale stack).
+    """
+    prog = ("LUI sp, 16\nADDI sp, sp, -8\nADDI t0, x0, 5\n"
+            "SW t0, 0(sp)\nLW t1, 0(sp)\nADDI a0, t1, 0\n"
+            "halt: JAL x0, halt\n")
+    for devices in (None, True):
+        r = simulate(preset="riscv/configurable", asm=prog, cycles=100,
+                     devices=devices, until_stable=False)
+        assert r.reg("a0") == 5, f"devices={bool(devices)}"
+        assert r.nonzero_memory() == {65528: 5}, f"devices={bool(devices)}"
+
+
+@pytest.mark.parametrize("isa", ALL_ISAS)
+def test_c_seg7_counter_demo_reaches_15(isa):
+    src = open(os.path.join(C_DEMOS, "devices_seg7_counter.c")).read()
+    r = compile_and_simulate(isa, "single_cycle", src, cycles=1000,
+                             devices={"enabled": True}, until_stable=True)
+    assert r.cycles[-1]["dmem"]["devices"]["seg7"]["digits"][0] == 15
+
+
+@pytest.mark.parametrize("isa", ALL_ISAS)
+def test_c_buttons_demo_mirrors_held_mask(isa):
+    src = open(os.path.join(C_DEMOS, "devices_buttons_seg7.c")).read()
+    spec = {"enabled": True,
+            "script": [{"at": {"cycle": 5}, "buttons": {"mask": 5}}]}
+    r = compile_and_simulate(isa, "single_cycle", src, cycles=2000,
+                             devices=spec, until_stable=True)
+    assert r.cycles[-1]["dmem"]["devices"]["seg7"]["digits"][0] == 5
+
+
+@pytest.mark.parametrize("isa", ALL_ISAS)
+def test_c_keyboard_demo_echoes_nibbles(isa):
+    src = open(os.path.join(C_DEMOS, "devices_keyboard_echo.c")).read()
+    spec = {"enabled": True,
+            "script": [{"at": {"cycle": 5},
+                        "keyboard": {"key": 0x5A, "down": True}}]}
+    r = compile_and_simulate(isa, "single_cycle", src, cycles=2000,
+                             devices=spec, until_stable=True)
+    dev = r.cycles[-1]["dmem"]["devices"]
+    assert dev["seg7"]["digits"][1] == 0xA and dev["seg7"]["digits"][2] == 5
+    assert dev["keyboard"]["fifo"] == []
+
+
+@pytest.mark.parametrize("isa", ALL_ISAS)
+def test_c_display_bands_demo_matches_asm_frame(isa):
+    base = _run_demo("riscv/devices/display_bands.asm", "single_cycle")
+    base_hash = base.cycles[-1]["dmem"]["devices"]["display"]["frame_hash"]
+    src = open(os.path.join(C_DEMOS, "devices_display_bands.c")).read()
+    r = compile_and_simulate(isa, "single_cycle", src, cycles=4000,
+                             devices={"enabled": True}, until_stable=True)
+    assert r.cycles[-1]["dmem"]["devices"]["display"]["frame_hash"] == base_hash
+
+
+@pytest.mark.parametrize("isa", RISCV_PROFILES)
+def test_compiled_c_demo_parity_across_models(isa):
+    # ooo/superscalar are excluded: compiled Core-C on riscv/arm needs the
+    # link register, and x86 superscalar is illustrative only (see AGENTS.md).
+    src = open(os.path.join(C_DEMOS, "devices_seg7_counter.c")).read()
+    sigs = set()
+    for model in ("single_cycle", "multicycle", "configurable", "pipeline"):
+        r = compile_and_simulate(isa, model, src, cycles=4000,
+                                 devices={"enabled": True}, until_stable=True)
+        dev = r.cycles[-1]["dmem"]["devices"]
+        sigs.add((tuple(r.memory), tuple(dev["seg7"]["digits"])))
+    assert len(sigs) == 1
+
+
 # ── API surface ──────────────────────────────────────────────────────
 @pytest.fixture()
 def client():
@@ -507,11 +623,12 @@ def test_api_presets_advertise_devices(client):
     assert data["devices"] is True
 
 
-def test_api_examples_list_device_demos(client):
+@pytest.mark.parametrize("isa", RISCV_PROFILES)
+def test_api_examples_list_device_demos(client, isa):
     catalog = client.get("/examples").get_json()
-    riscv = catalog.get("riscv", {})
-    assert "devices" in riscv
-    names = {item["name"] for item in riscv["devices"]["items"]}
+    devices = catalog.get(isa, {}).get("devices")
+    assert devices is not None, isa
+    names = {item["name"] for item in devices["items"]}
     assert {"seg7_counter", "keyboard_echo", "buttons_seg7",
             "display_bands", "display_sprites", "timer_irq",
             "sound_chord"} <= names

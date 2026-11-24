@@ -173,9 +173,12 @@
     function requestSpec() {
         if (!openSet.size) return null;
         // Cycle-indexed input is only meaningful for the program it was
-        // recorded against: drop it when the editor text changes.
-        if (typeof progInput !== 'undefined' && progInput) {
-            const text = progInput.value;
+        // recorded against: drop it when the editor text changes. In C mode
+        // the identity is the C source, not the assembly compiled from it.
+        const text = (window.CompilerTab && CompilerTab.sourceIdentity)
+            ? CompilerTab.sourceIdentity()
+            : (typeof progInput !== 'undefined' && progInput ? progInput.value : null);
+        if (text !== null) {
             if (lastProgramText !== null && text !== lastProgramText) {
                 inputEvents = [];
                 pendingButtonMask = null;
@@ -193,7 +196,11 @@
         if (rerunInFlight) { rerunQueued = (atCycle === undefined) ? 'cycle' : atCycle; return; }
         if (!cycleData || !cycleData.length || typeof runSimulation !== 'function') return;
         rerunInFlight = true;
-        restoreCycleAfterRun = (atCycle === 'end') ? null
+        // 'end' is resolved by runSimulation once the new trace length is
+        // known; a number is the exact cycle to land on; undefined keeps the
+        // current position. A PLAIN Run leaves this alone so the scrubber
+        // starts at cycle 0 and Prev/Next step normally.
+        restoreCycleAfterRun = (atCycle === 'end') ? 'end'
             : ((typeof atCycle === 'number') ? atCycle : currentCycle);
         Promise.resolve()
             .then(() => runSimulation())
@@ -235,11 +242,6 @@
         if (data && data.cycles) {
             const last = data.cycles.length - 1;
             inputEvents = inputEvents.filter((ev) => ev.at.cycle <= last);
-            // A plain Run with a device window open should land on the end
-            // state, otherwise the window shows the pre-run (empty) snapshot.
-            if (restoreCycleAfterRun == null && openSet.size) {
-                restoreCycleAfterRun = last;
-            }
         }
     }
 

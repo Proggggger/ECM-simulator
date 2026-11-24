@@ -59,6 +59,21 @@ The response then carries `"devices_enabled": true`, a top-level
 snapshot) plus `dmem.device_sig` (the architectural signature used by parity and
 settle detection). Bad specs return `400 {"error": …}`.
 
+## Reaching devices from Core-C
+
+Core-C has no casts, so the compiler exposes two builtins for raw word access:
+
+```c
+poke(0x00105000, 15);            // store: SEG7 DIGITS[0] = 15
+int d = peek(0x00105000);        // load: pure, side-effect free
+```
+
+Both compile on every backend (riscv, rv32e, rv32im, rv32em, arm, x86) and work
+for any word-aligned address, not just MMIO. `peek()` takes one argument and
+`poke()` two; a user-defined function with the same name shadows the builtin, so
+existing programs cannot break. Device reads stay pure, so speculative loads are
+harmless.
+
 ## Address map
 
 | Address | Device | Notes |
@@ -233,13 +248,23 @@ declared finished after 64 quiet cycles.
 | `programs/riscv/devices/display_bands.asm` | palette + framebuffer colour bands |
 | `programs/riscv/devices/display_sprites.asm` | pattern tiles, OAM sprites, flip-X |
 | `programs/riscv/devices/sound_chord.asm` | three gated channels (C5/E5/G5) |
+| `programs/rv32e/devices/*.asm` | the same seven demos on the 16-register RV32E profile |
+| `programs/rv32im/devices/*.asm` | the same seven demos on RV32IM |
+| `programs/rv32em/devices/*.asm` | the same seven demos on RV32EM |
 | `programs/arm/devices/seg7_counter.asm` | same counter on AArch64 |
 | `programs/x86/devices/seg7_counter.asm` | same counter on IA-32 |
+| `programs/c/devices_seg7_counter.c` | Core-C: count 0–15 through `poke()` |
+| `programs/c/devices_buttons_seg7.c` | Core-C: held button mask -> SEG7 |
+| `programs/c/devices_keyboard_echo.c` | Core-C: `peek()`/ACK a key, echo both nibbles |
+| `programs/c/devices_display_bands.c` | Core-C: palette + colour bands (needs ~3k cycles on ARM/x86) |
 
 All RISC-V demos are parity-checked across the six execution models: with the
 same input script they commit identical registers and data memory, and identical
 device state. The timer demo's IRQ counts are the exception by design — only
-`single_cycle`/`configurable` take interrupts.
+`single_cycle`/`configurable` take interrupts. The compiled Core-C demos run on
+every ISA profile and are parity-checked on
+`single_cycle`/`multicycle`/`configurable`/`pipeline` (compiled RISC-V/ARM code
+inherits the documented OoO link-register gap, so `ooo` is out of scope there).
 
 ## The floating device windows
 
@@ -260,9 +285,11 @@ focused one. Windows raise on focus; the launcher closes on an outside click.
 - **IRQ** shows global enable, in-service source, saved PC, pending/enable masks,
   vectors, and a log of takes.
 
-After a plain Run the view jumps to the final cycle when a device window is
-open, so the window shows the end state rather than the pre-run snapshot.
-Scripted input is cleared automatically when you edit the program text.
+After a plain Run the scrubber starts at cycle 0, so Next/Prev step through the
+trace normally with device windows open. Injecting input (a keystroke, a button
+press) re-runs the program and lands on the final cycle so the result is
+visible; scrub back from there. Scripted input is cleared automatically when you
+edit the program text.
 
 ## Snapshot shape
 

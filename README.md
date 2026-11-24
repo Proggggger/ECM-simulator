@@ -51,8 +51,8 @@ instructions, RV32E rejects x16+).
   an 8-source interrupt controller) decoded ahead of the RAM wrap. Each device
   has its own floating, closable window — keyboard/button input is injected back
   into the run at the scrubbed cycle, and timer interrupts are precise on the
-  single-cycle and configurable models. Demo programs in
-  `programs/*/devices/`; see [DEVICES.md](DEVICES.md).
+  single-cycle and configurable models. Demos in assembly and Core-C
+  (`programs/*/devices/`, `programs/c/devices_*.c`); see [DEVICES.md](DEVICES.md).
 - **Cross-model "Compile & Race"** grid: cycles-to-completion for the same
   program across every ISA and execution model, parity-checked against a
   single-cycle oracle.

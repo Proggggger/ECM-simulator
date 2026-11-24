@@ -287,6 +287,35 @@ int main() {
         p.value = lastCompiledAsm || '';
     }
 
+    // Load a Core-C sample from outside the tab (the simulator's Load Example
+    // modal in Source (C) mode). Records the buffer so a mode round-trip
+    // restores it.
+    function loadSource(text) {
+        lastCSource = text;
+        const p = prog();
+        if (p) p.value = text;
+        lastResult = null;
+        if (stagesPanel) stagesPanel.style.display = 'none';
+    }
+
+    // Identity of the program currently under the Run button, used to drop
+    // stale cycle-indexed device input when the program changes. In C mode the
+    // editor holds C; after Compile & Run it holds the compiled asm, and the
+    // identity must stay the ORIGINAL C source (the device script is keyed to
+    // it) rather than the asm that was just generated from it.
+    function sourceIdentity() {
+        const p = prog();
+        if (!p) return null;
+        if (typeof currentInputMode !== 'undefined' && currentInputMode === 'c') {
+            return p.value;
+        }
+        if (lastCSource != null && lastCompiledAsm != null
+                && p.value === lastCompiledAsm) {
+            return lastCSource;
+        }
+        return p.value;
+    }
+
     function init() {
         if (initialized) return;
         initialized = true;
@@ -298,5 +327,6 @@ int main() {
         loadCExamples();
     }
 
-    window.CompilerTab = { init, onEnterMode, onLeaveMode, compileAndRun };
+    window.CompilerTab = { init, onEnterMode, onLeaveMode, compileAndRun,
+                           loadSource, sourceIdentity };
 })();

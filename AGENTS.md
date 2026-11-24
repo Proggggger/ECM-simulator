@@ -217,9 +217,12 @@ Entry point: `sim.compiler.compile_c(source, isa)` → `CompileResult`
 
 Supported: `int`/`void`, `if`/`else`, `while`, `for`, `return`, `break`,
 `continue`, `const`; functions with recursion (except x86), array/pointer
-parameters, arrays, pointers, globals, and the `print()` builtin
-(writes to `PRINT_ADDR = 2040`). Rejected: `char`, `float`, `struct`, `switch`,
-`goto`, `malloc`, and pointer locals.
+parameters, arrays, pointers, globals, the `print()` builtin
+(writes to `PRINT_ADDR = 2040`), and the `peek(addr)` / `poke(addr, value)`
+builtins (raw word load/store — the only way to reach a fixed or MMIO address,
+since the language has no casts; reads stay side-effect free). A user-defined
+function with the same name shadows a builtin. Rejected: `char`, `float`,
+`struct`, `switch`, `goto`, `malloc`, and pointer locals.
 
 Model limits and conventions:
 
@@ -259,6 +262,11 @@ example programs before inventing syntax.
   wrap. Mask the backend's *read* address and *write* channel independently: the
   OoO model can commit a store to `waddr` while an unrelated load drives `addr`.
   Merging the two masks corrupts RAM and breaks oracle parity.
+- The bus must **re-drive the RAM backend in `rising_edge()`** from its current
+  ports. On the configurable model `gate_mem_wen` settles *after* `dmem` in the
+  eval order, so the phase-1 port copy is one step stale; a plain `DataMemory`
+  reads its own ports at the edge, and without the re-drive RAM stores vanished
+  (pinned by a regression test in `tests/test_devices.py`).
 - Device reads must stay side-effect free (the keyboard consumes with an ACK
   store) — OoO executes loads speculatively.
 - The display clears dirty deltas in `bank.begin_cycle()` at the **start** of a

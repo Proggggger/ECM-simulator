@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from sim.assembler import assemble
 from sim.compiler import compile_c
 from sim.compiler.codegen.base import PRINT_ADDR
-from sim.harness import PRESETS
+from sim.harness import PRESETS, compile_and_simulate, simulate
 from sim.runner_v2 import run_simulation
 
 ISAS = ("riscv", "arm", "x86")
@@ -496,3 +496,65 @@ class TestDocumentedLimitations:
     def test_x86_ooo_is_unaffected_because_codegen_is_call_free(self):
         """The mirror of the above: x86 emits no CALL, so ooo works."""
         assert prints(self.SRC, "x86", "ooo") == [2]
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 4. peek()/poke() — raw word access to fixed addresses (MMIO without casts)
+# ─────────────────────────────────────────────────────────────────────────
+class TestMemoryMappedBuiltins:
+    """Core-C has no casts, so peek()/poke() expose raw word load/store.
+
+    That is how a compiled program reaches the memory-mapped device window
+    (0x0010_0000..0x001F_FFFF) — or any other fixed address — without a
+    pointer literal. Reads stay side-effect free, matching the device bus
+    contract. A user-defined function of the same name shadows the builtin.
+    """
+
+    ROUNDTRIP = """
+    int main() {
+        poke(3000, 42);
+        poke(3004, 7);
+        print(peek(3000) + peek(3004));
+        return 0;
+    }
+    """
+
+    @pytest.mark.parametrize("isa", ISAS)
+    def test_poke_then_peek_roundtrip(self, isa):
+        assert prints(self.ROUNDTRIP, isa) == [49]
+        r = simulate(preset=f"{isa}/single_cycle",
+                     asm=compile_c(self.ROUNDTRIP, isa).asm,
+                     cycles=CYCLE_CAP, until_stable=True)
+        assert r.mem_at(3000) == 42 and r.mem_at(3004) == 7
+
+    @pytest.mark.parametrize(
+        "isa", ("riscv", "rv32e", "rv32im", "rv32em", "arm", "x86"))
+    def test_builtins_reach_the_device_window(self, isa):
+        src = """
+        int main() {
+            poke(0x00105000, 7);
+            poke(0x00105004, 3);
+            poke(0x00104008, 255);
+            return 0;
+        }
+        """
+        r = compile_and_simulate(isa, "single_cycle", src, cycles=1000,
+                                 devices={"enabled": True}, until_stable=True)
+        dev = r.cycles[-1]["dmem"]["devices"]
+        assert dev["seg7"]["digits"][:2] == [7, 3]
+        assert dev["buttons"]["irq_mask"] == 255
+
+    @pytest.mark.parametrize("isa", ISAS)
+    def test_wrong_argument_count_is_rejected(self, isa):
+        from sim.compiler.errors import CompilerError
+        with pytest.raises(CompilerError, match=r"peek\(\) takes exactly one"):
+            compile_c("int main(){ int x; x = peek(); return 0; }", isa)
+        with pytest.raises(CompilerError, match=r"poke\(\) takes exactly two"):
+            compile_c("int main(){ poke(3000); return 0; }", isa)
+
+    @pytest.mark.parametrize("isa", ("riscv", "arm"))
+    def test_user_function_shadows_the_builtin(self, isa):
+        # Multi-function, so riscv/arm only (x86 has no call stack).
+        src = ("int peek(int a) { return a + 1; } "
+               "int main() { print(peek(4)); return 0; }")
+        assert prints(src, isa) == [5]
