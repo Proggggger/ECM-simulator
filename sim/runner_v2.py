@@ -83,6 +83,30 @@ def _fetch_window(cpu):
     return pc, pc + 4
 
 
+def step_simulation(cpu: CPU, num_cycles: int, start_cycle: int = 0,
+                    commits: int = 0, device_bank=None):
+    """Advance a live CPU by ``num_cycles``, returning ``(states, commits)``.
+
+    Unlike :func:`run_simulation` this keeps no history: each state's ``_cycle``
+    is its absolute cycle number, so a caller can retain only a sliding window.
+    """
+    states = []
+    for i in range(num_cycles):
+        cycle = start_cycle + i
+        if device_bank is not None:
+            pc, pc_end = _fetch_window(cpu)
+            device_bank.apply_due(cycle, commits, pc, pc_end)
+        cpu.tick()
+        state = cpu.get_cycle_state()
+        state["_cycle"] = cycle + 1
+        states.append(state)
+        if device_bank is not None:
+            retired = 1 if _retired_this_cycle(cpu) else 0
+            commits += retired
+            device_bank.note_commits(retired)
+    return states, commits
+
+
 def run_simulation(cpu: CPU, num_cycles: int = 50, include_reset: bool = False,
                    until_stable: bool = False,
                    stable_window: int = STABLE_WINDOW,

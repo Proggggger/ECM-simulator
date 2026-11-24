@@ -22,6 +22,15 @@ let playing = false;
 let playRaf = null;
 let playAcc = 0;
 let playLast = 0;
+
+// Live ("Unlimited") sessions: the server holds the CPU and hands back each
+// tick's new cycles; the page keeps only the most recent LIVE_WINDOW of them.
+const LIVE_WINDOW = 900;
+const LIVE_CHUNK = 300;      // cycles requested per poll
+const LIVE_POLL_MS = 200;
+let liveSession = null;
+let liveTimer = null;
+let liveInFlight = false;
 let layoutEngine = null;
 let currentLayout = null;
 
@@ -63,6 +72,7 @@ const slider       = document.getElementById('cycle-slider');
 const cycleLabel   = document.getElementById('cycle-label');
 const progInput    = document.getElementById('program-input');
 const numCyclesIn  = document.getElementById('num-cycles');
+const cycleBudgetSel = document.getElementById('cycle-budget');
 const autoCyclesChk = document.getElementById('auto-cycles');
 
 // "auto" cycles: run to completion server-side; the number input becomes a
@@ -72,6 +82,24 @@ if (autoCyclesChk && numCyclesIn) {
         numCyclesIn.disabled = autoCyclesChk.checked;
     });
     numCyclesIn.disabled = autoCyclesChk.checked;
+}
+
+// Budget presets: a number is an explicit run length; "live" is an unbounded
+// session streamed in chunks, so the cycle box no longer applies.
+if (cycleBudgetSel && autoCyclesChk && numCyclesIn) {
+    cycleBudgetSel.addEventListener('change', () => {
+        const v = cycleBudgetSel.value;
+        if (autoCyclesChk.checked) {
+            autoCyclesChk.checked = false;
+            autoCyclesChk.dispatchEvent(new Event('change'));
+        }
+        if (v === 'live') {
+            numCyclesIn.value = '';
+            numCyclesIn.disabled = true;
+        } else if (v) {
+            numCyclesIn.value = v;
+        }
+    });
 }
 const regPanel     = document.getElementById('register-panel');
 const svg          = d3.select('#cpu-svg');
@@ -1075,9 +1103,12 @@ function displayCycle(idx) {
     if (!cycleData.length) return;
     currentCycle = Math.max(0, Math.min(idx, cycleData.length - 1));
     slider.value = currentCycle;
-    cycleLabel.textContent = `Cycle ${currentCycle}`;
-
     const state = cycleData[currentCycle];
+    // A live window's indices are buffer-relative; `_cycle` is the absolute
+    // clock. Finite traces carry the same numbers, so the label is identical.
+    const absCycle = (state && typeof state._cycle === 'number')
+        ? state._cycle : currentCycle;
+    cycleLabel.textContent = `Cycle ${absCycle}`;
 
     // Update via layout engine or fallback
     if (layoutEngine && currentLayout) {
@@ -2597,6 +2628,12 @@ async function runSimulation() {
         body.program = parseProgram();
     }
 
+    stopLiveSession();
+    if (isLiveBudget()) {
+        await startLiveRun(body);
+        return;
+    }
+
     try {
         btnRun.disabled = true;
         btnRun.textContent = 'Running...';
@@ -2657,8 +2694,106 @@ async function runSimulation() {
     }
 }
 
+// ── Live ("Unlimited") runs ──────────────────────────────────────
+// A live session keeps the CPU on the server; each poll returns only the new
+// cycles. The page retains a rolling window so memory stays bounded while the
+// run itself can continue indefinitely.
+function isLiveBudget() {
+    return !!(cycleBudgetSel && cycleBudgetSel.value === 'live'
+        && !(autoCyclesChk && autoCyclesChk.checked));
+}
+
+function stopLiveSession() {
+    if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+    if (liveSession) {
+        const sid = liveSession;
+        liveSession = null;
+        fetch(`${API}/live/stop`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({session: sid}),
+        }).catch(() => {});
+    }
+    if (btnRun.textContent === 'Stop') btnRun.textContent = 'Run';
+}
+
+async function startLiveRun(body) {
+    btnRun.disabled = true;
+    btnRun.textContent = 'Starting...';
+    try {
+        const res = await fetch(`${API}/live/start`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (data.error) { alert(data.error); return; }
+        if (data.reg_names) currentRegNames = data.reg_names;
+        cycleData = data.cycles || [];
+        if (window.DevicesUI && DevicesUI.onRun) DevicesUI.onRun(data);
+        if (data.cache_stats) updateCacheReadout(data.cache_stats);
+        currentCycle = 0;
+        slider.max = Math.max(0, cycleData.length - 1);
+        slider.disabled = false;
+        btnPrev.disabled = false;
+        btnNext.disabled = false;
+        btnPlay.disabled = false;
+        buildInstructionListing();
+        showProgramListing();
+        displayCycle(0);
+        restoreCycleAfterRun = null;
+        liveSession = data.session;
+        btnRun.textContent = 'Stop';
+        liveTimer = setInterval(liveTick, LIVE_POLL_MS);
+    } catch (e) {
+        console.error('Live start failed:', e);
+        alert('Live start failed: ' + e.message);
+    } finally {
+        btnRun.disabled = false;
+    }
+}
+
+async function liveTick() {
+    if (!liveSession || liveInFlight) return;
+    liveInFlight = true;
+    const sid = liveSession;
+    try {
+        const res = await fetch(`${API}/live/tick`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({session: sid, cycles: LIVE_CHUNK}),
+        });
+        const data = await res.json();
+        if (liveSession !== sid) return;   // stopped while this tick was queued
+        if (data.error) { stopLiveSession(); return; }
+        if (data.cache_stats) updateCacheReadout(data.cache_stats);
+        appendLiveStates(data.cycles || []);
+    } catch (e) {
+        console.warn('Live tick failed:', e);
+        stopLiveSession();
+    } finally {
+        liveInFlight = false;
+    }
+}
+
+function appendLiveStates(states) {
+    if (!states.length) return;
+    const atEnd = currentCycle >= cycleData.length - 1;
+    cycleData = cycleData.concat(states);
+    if (cycleData.length > LIVE_WINDOW) {
+        const dropped = cycleData.length - LIVE_WINDOW;
+        cycleData.splice(0, dropped);
+        currentCycle = Math.max(0, currentCycle - dropped);
+        // Device replay caches are index-based; shift them with the window.
+        if (window.DevicesUI && DevicesUI.onWindowSlide) DevicesUI.onWindowSlide(dropped);
+    }
+    slider.max = Math.max(0, cycleData.length - 1);
+    displayCycle(atEnd ? cycleData.length - 1 : currentCycle);
+}
+
 // ── Event handlers ───────────────────────────────────────────────
 btnRun.addEventListener('click', async () => {
+    if (liveSession) { stopLiveSession(); return; }
     if (!topology) await loadTopology();
     await runSimulation();
 });

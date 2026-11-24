@@ -192,8 +192,19 @@ three** backends (`riscv.py`, `arm.py`, `x86.py`). Keep `source_map` aligned
 Put the route in `api/app.py`, clamp inputs, return `400 {"error": ...}` on bad
 input, and add coverage under `tests/test_api_*.py`. Changing an existing
 response shape means updating `tests/test_api_response_contract.py` and the
-matching UI consumer. There is **no `/step` endpoint**: stepping is client-side
-scrubbing of the `/simulate` cycles array.
+matching UI consumer. There is **no single-cycle `/step` endpoint**: stepping is
+client-side scrubbing of the `/simulate` cycles array.
+
+`/live/start|tick|stop` are the exception — a stateful session for Unlimited
+runs. `_prepare_live_cpu` duplicates `/simulate` validation (keep the two in
+sync); `step_simulation` in `sim/runner_v2.py` advances the held CPU and stamps
+absolute `_cycle` numbers without retaining history, so the browser can keep a
+900-snapshot rolling window. Sessions live in a module dict (`_LIVE_SESSIONS`)
+with a lock, a 120 s idle TTL and an 8-session cap — this requires a single
+worker process (the gunicorn config uses `--workers 1`). Because sliding the
+window drops per-cycle device deltas, the first state of every tick carries a
+full display `baseline`; the UI seeds its framebuffer cache from it and shifts
+its `frame.applied` / `irqLog.applied` indices on `onWindowSlide`.
 
 ### Add a UI datapath block
 

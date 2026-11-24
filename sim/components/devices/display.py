@@ -187,5 +187,14 @@ class Display(Device):
         }
         return state
 
+    def baseline(self) -> dict:
+        """Full content, not deltas, so a client joining mid-stream can seed
+        its framebuffer/palette/pattern caches."""
+        return {
+            "framebuffers": [list(self.fb[0]), list(self.fb[1])],
+            "palette": list(self.palette),
+            "patterns": list(self.patterns),
+        }
+
     def signature(self) -> int:
         return _mix(_mix(self._hash, 0x400000, self.frame), 0x400001, self.ctrl)

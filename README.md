@@ -82,7 +82,8 @@ Open <http://127.0.0.1:5051> for the simulator, or `/lab` for the Program Lab
 ### Playback and timing
 
 A run is precomputed: `POST /simulate` returns the complete per-cycle trace, and
-Prev / Next / Play / the slider only index into it (there is no `/step` endpoint).
+Prev / Next / Play / the slider only index into it (there is no per-cycle
+`/step` endpoint; Unlimited mode uses chunked `/live/tick` polling instead).
 
 - **Playback speed** is in trace cycles per second: `1×` = 2.5 c/s, up to
   `Max` ≈ 3600 c/s. High rates advance several cycles per animation frame, so
@@ -92,6 +93,19 @@ Prev / Next / Play / the slider only index into it (there is no `/step` endpoint
   cycles; explicit runs are capped at 2,000 cycles and auto runs at 10,000. A
   trace that stops early means the program settled (or a polling loop went
   quiet), not that it was truncated.
+- **Budget** (`100`–`2,000`, or **Unlimited**) sets the explicit run length.
+  Unlimited opens a *live session* instead of precomputing a trace:
+  `POST /live/start` builds the CPU once, and the page polls `POST /live/tick`
+  for 300-cycle chunks while the server keeps advancing the same machine. The
+  browser keeps only the most recent **900 snapshots** (a rolling window, so
+  memory stays bounded however long it runs); cycle labels stay absolute and
+  scrubbing works inside the retained window. Sessions are in-memory: idle
+  ones expire after ~2 minutes, at most 8 are kept, and the deployment must run
+  a single worker (the default gunicorn config does). Devices stay live too —
+  each chunk carries a full framebuffer/palette/pattern baseline so the
+  display window stays correct after the window slides, though scrubbing back
+  inside a live window may show the most recent completed frame rather than
+  the exact pixels of that older cycle.
 - **Emulated timing** is separate from playback: cycle counts are not wall-clock
   time. The Configurable model's cycle-class costs and clock period (its
   `time_model`) are what express relative hardware timing; playback speed only

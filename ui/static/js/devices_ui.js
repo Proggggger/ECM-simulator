@@ -216,7 +216,10 @@
 
     function queueEvent(payload) {
         if (typeof currentCycle !== 'number') return;
-        inputEvents.push({ at: { cycle: Math.max(0, currentCycle) }, ...payload });
+        // Live windows are buffer-relative; the script wants the absolute clock.
+        const st = cycleData && cycleData[currentCycle];
+        const abs = (st && typeof st._cycle === 'number') ? st._cycle : currentCycle;
+        inputEvents.push({ at: { cycle: Math.max(0, abs) }, ...payload });
         if (inputEvents.length > 400) inputEvents = inputEvents.slice(-400);
         if (rerunTimer) clearTimeout(rerunTimer);
         rerunTimer = setTimeout(() => { rerunTimer = null; requestRerun('end'); }, 70);
@@ -238,10 +241,29 @@
         irqLog.lines = [];
         pendingButtonMask = null;
         // Events beyond the new trace can never fire; drop them so they do
-        // not hold the run open (has_pending) after a shorter program.
-        if (data && data.cycles) {
+        // not hold the run open (has_pending) after a shorter program. A live
+        // session has no final trace yet, so keep every queued event.
+        if (data && data.cycles && !data.live) {
             const last = data.cycles.length - 1;
             inputEvents = inputEvents.filter((ev) => ev.at.cycle <= last);
+        }
+    }
+
+    // The live player keeps only the most recent cycles; the replay caches are
+    // index-based, so shift them when the oldest entries are dropped.
+    function onWindowSlide(dropped) {
+        if (!dropped) return;
+        frame.applied = frame.applied >= dropped ? frame.applied - dropped : -1;
+        if (frame.applied < 0) {
+            frame.fb[0].fill(0);
+            frame.fb[1].fill(0);
+            frame.pal.fill(0);
+            frame.pat.fill(0);
+        }
+        irqLog.applied = irqLog.applied >= dropped ? irqLog.applied - dropped : -1;
+        if (irqLog.applied < 0) {
+            irqLog.takes = null;
+            irqLog.lines = [];
         }
     }
 
@@ -481,18 +503,56 @@
     }
 
     // -- display ----------------------------------------------------
+    function applyFrameBaseline(base) {
+        if (!base) return;
+        (base.framebuffers || []).forEach((words, buf) => {
+            if (words && buf < 2) frame.fb[buf].set(words);
+        });
+        if (base.palette) frame.pal.set(base.palette);
+        if (base.patterns) frame.pat.set(base.patterns);
+    }
+
+    // When the live window has slid past the deltas that built the current
+    // frame, rebuild from the nearest full baseline instead of from zeros, so
+    // the display shows a real frame (the caveat: for cycles older than that
+    // baseline it shows the baseline's — newer — content).
+    function nearestBaseline(idx) {
+        let before = -1;
+        for (let c = idx; c >= 0; c--) {
+            const dd = cycleData[c] && devState(cycleData[c]);
+            if (dd && dd.display && dd.display.baseline) return c;
+        }
+        for (let c = idx + 1; c < cycleData.length; c++) {
+            const dd = cycleData[c] && devState(cycleData[c]);
+            if (dd && dd.display && dd.display.baseline) return c;
+        }
+        return before;
+    }
+
     function syncFrame(idx) {
+        let start = frame.applied + 1;
         if (idx < frame.applied) {
             frame.applied = -1;
             frame.fb[0].fill(0);
             frame.fb[1].fill(0);
             frame.pal.fill(0);
             frame.pat.fill(0);
+            start = 0;
         }
-        for (let c = frame.applied + 1; c <= idx; c++) {
+        if (start === 0) {
+            const b = nearestBaseline(idx);
+            if (b >= 0) {
+                applyFrameBaseline(devState(cycleData[b]).display.baseline);
+                start = b + 1;
+            }
+        }
+        for (let c = start; c <= idx; c++) {
             const d = cycleData[c] && devState(cycleData[c]);
             const disp = d && d.display;
             if (!disp) continue;
+            // A live tick's first snapshot carries a full baseline so a
+            // window that has slid past earlier deltas still paints right.
+            applyFrameBaseline(disp.baseline);
             (disp.palette_updates || []).forEach(([i, v]) => {
                 if (i >= 0 && i < 256) frame.pal[i] = v >>> 0;
             });
@@ -851,6 +911,7 @@
         render,
         onRun,
         onPlay,
+        onWindowSlide,
         isOpen: (name) => openSet.has(name),
         openNames: () => Array.from(openSet),
         _inputEvents: () => inputEvents.slice(),

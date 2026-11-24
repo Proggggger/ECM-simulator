@@ -3,6 +3,9 @@ RTL CPU Simulator API.
 
 GET  /topology/<preset>   -> nodes + edges for the UI block diagram
 POST /simulate            -> per-cycle state for every component
+POST /live/start          -> open a stateful session (unlimited runs)
+POST /live/tick           -> advance a live session, return the new cycles
+POST /live/stop           -> drop a live session
 GET  /presets             -> structured list of ISAs and execution models
 GET  /isa/<name>          -> register names, description, demo program
 POST /assemble            -> assemble text to hex program
@@ -22,12 +25,15 @@ except ImportError:
 import sys
 import os
 import re
+import threading
+import time
+import uuid
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, ROOT)
 
 from sim.component.topology import generate_topology
-from sim.runner_v2 import run_simulation, _arch_signature
+from sim.runner_v2 import run_simulation, step_simulation, _arch_signature
 
 # ── Simulator registry — single source of truth lives in sim.harness ──
 from sim.harness import PRESETS, ISA_CONFIGS, PREDICTOR_CLASSES
@@ -61,6 +67,14 @@ MAX_CYCLES = 2000  # raised from 500: compiled Core-C is verbose (see /compile)
 MAX_AUTO_CYCLES = 10000  # cap for run_to_completion (settle-detected) runs
 MAX_LANES = 8
 MAX_PROGRAM_WORDS = 4096
+
+# Live sessions: unbounded runs need server-held state, so the session budget
+# is a count of CPU objects, not simulation cycles. Ticks are client-driven.
+LIVE_TICK_MAX = 2000
+LIVE_MAX_SESSIONS = 8
+LIVE_IDLE_TTL = 120.0        # seconds
+_LIVE_SESSIONS = {}
+_LIVE_LOCK = threading.Lock()
 
 
 def _coerce_int(value, default):
@@ -668,6 +682,231 @@ def simulate():
             "total_time": settle_cycle * period,
         }
     return jsonify(resp)
+
+
+# ── Live sessions: an unbounded run with a sliding client window ─────
+# A trace that never ends cannot be one response; these routes keep the CPU
+# (and device bank) on the server and hand back each tick's new snapshots.
+# The client retains the last N cycles, so memory stays bounded on both ends.
+
+def _prepare_live_cpu(body):
+    """Validate a /simulate-style body and build the CPU without running it."""
+    preset_name = body.get("preset", "riscv/single_cycle")
+    if not isinstance(preset_name, str) or preset_name not in PRESETS:
+        raise ValueError(f"Unknown preset '{preset_name}'")
+    isa_name = PRESETS[preset_name]["isa"]
+    isa_cfg = ISA_CONFIGS[isa_name]
+    model = PRESETS[preset_name]["model"]
+
+    program = body.get("program", None)
+    if body.get("input_mode", "hex") == "asm" and body.get("asm_text"):
+        try:
+            program = assemble(isa_name, body["asm_text"])
+        except Exception as exc:
+            raise ValueError(f"Assembly error: {exc}")
+    if not program:
+        program = isa_cfg.demo_program()
+    if not isinstance(program, (list, tuple)):
+        raise ValueError("'program' must be a list")
+    if len(program) > MAX_PROGRAM_WORDS:
+        raise ValueError(f"program too long (max {MAX_PROGRAM_WORDS} entries)")
+    try:
+        program = [int(p, 0) if isinstance(p, str) else int(p) for p in program]
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"invalid program entry: {exc}")
+
+    num_lanes = _coerce_int(body.get("num_lanes", 2), 2)
+    if num_lanes is None:
+        raise ValueError("'num_lanes' must be an integer")
+    num_lanes = max(1, min(num_lanes, MAX_LANES))
+
+    bp_name = body.get("branch_predictor", "")
+    bp_stage = body.get("prediction_stage", "id")
+    if bp_name is not None and not isinstance(bp_name, str):
+        raise ValueError("'branch_predictor' must be a string")
+    if bp_name and bp_name not in PREDICTOR_CLASSES:
+        raise ValueError(f"Unknown branch predictor '{bp_name}'")
+    bp_cls = PREDICTOR_CLASSES.get(bp_name)
+    branch_predictor = bp_cls(prediction_stage=bp_stage) if bp_cls else None
+
+    cycle_costs = None
+    if model == "configurable":
+        raw = body.get("cycle_costs") or {}
+        if not isinstance(raw, dict):
+            raise ValueError("'cycle_costs' must be an object")
+        cycle_costs = {}
+        for k in _CYCLE_CLASSES:
+            v = _coerce_int(raw.get(k, _DEFAULT_COSTS[k]), _DEFAULT_COSTS[k])
+            if v is None:
+                raise ValueError(f"cycle_costs['{k}'] must be an integer")
+            cycle_costs[k] = max(1, min(v, 64))
+
+    cache_dmem = _build_cache_dmem(body, model, num_lanes)
+    devices_spec = _build_devices_spec(body)
+    bus, bank = None, None
+    if devices_spec is not None:
+        from sim.harness import make_device_bus, finish_device_cpu
+        bus, bank = make_device_bus(devices_spec, model,
+                                    num_lanes=num_lanes, backend=cache_dmem)
+    dmem_backend = bus if bus is not None else cache_dmem
+
+    if model == "superscalar":
+        cpu = PRESETS[preset_name]["build"](
+            program, num_lanes=num_lanes, branch_predictor=branch_predictor,
+            **({"dmem": dmem_backend} if dmem_backend else {}))
+    elif model == "configurable":
+        cpu = PRESETS[preset_name]["build"](
+            program, branch_predictor=branch_predictor, cycle_costs=cycle_costs,
+            **({"dmem": dmem_backend} if dmem_backend else {}))
+    else:
+        kwargs = {}
+        if branch_predictor is not None:
+            kwargs["branch_predictor"] = branch_predictor
+        if dmem_backend is not None:
+            kwargs["dmem"] = dmem_backend
+        cpu = PRESETS[preset_name]["build"](program, **kwargs)
+    if bus is not None:
+        finish_device_cpu(cpu, model, bank)
+
+    return {
+        "cpu": cpu, "bank": bank, "cache": cache_dmem,
+        "preset": preset_name, "isa": isa_name, "isa_cfg": isa_cfg,
+        "model": model,
+    }
+
+
+def _purge_live_sessions():
+    """Drop idle sessions. Caller must hold _LIVE_LOCK."""
+    now = time.time()
+    for sid, entry in list(_LIVE_SESSIONS.items()):
+        if (now - entry["last_used"] > LIVE_IDLE_TTL
+                and not entry["lock"].locked()):
+            del _LIVE_SESSIONS[sid]
+
+
+def _live_cache_stats(cache_dmem):
+    if cache_dmem is None:
+        return None
+    stats = cache_dmem.cache.to_dict()
+    stats["timing_enabled"] = cache_dmem.timing_enabled
+    return stats
+
+
+def _seed_display_baseline(state, bank):
+    """Give the first snapshot of a tick the full framebuffer/palette/pattern
+    content. The UI keeps a sliding window, so its delta replay can start at a
+    cycle whose earlier deltas were dropped."""
+    display = getattr(bank, "display", None)
+    devices = (state.get("dmem") or {}).get("devices") if bank is not None else None
+    if display is None or not isinstance(devices, dict):
+        return
+    slot = devices.get("display")
+    if isinstance(slot, dict):
+        slot["baseline"] = display.baseline()
+
+
+@app.route("/live/start", methods=["POST"])
+def live_start():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "JSON body must be an object"}), 400
+    try:
+        prep = _prepare_live_cpu(body)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+    reset = prep["cpu"].get_cycle_state()
+    reset["_cycle"] = 0
+    session_id = uuid.uuid4().hex
+    entry = {
+        "cpu": prep["cpu"], "bank": prep["bank"], "cache": prep["cache"],
+        "cycle": 0, "commits": 0, "last_used": time.time(),
+        "lock": threading.Lock(),
+        "meta": {
+            "preset": prep["preset"], "isa": prep["isa"], "model": prep["model"],
+            "reg_names": prep["isa_cfg"].register_names(),
+            "program_format": prep["isa_cfg"].program_format,
+        },
+    }
+    with _LIVE_LOCK:
+        _purge_live_sessions()
+        if len(_LIVE_SESSIONS) >= LIVE_MAX_SESSIONS:
+            oldest = min(_LIVE_SESSIONS.items(), key=lambda kv: kv[1]["last_used"])
+            if not oldest[1]["lock"].locked():
+                del _LIVE_SESSIONS[oldest[0]]
+        _LIVE_SESSIONS[session_id] = entry
+
+    resp = dict(entry["meta"])
+    resp.update({
+        "session": session_id,
+        "live": True,
+        "cycles": [reset],
+        "devices_enabled": entry["bank"] is not None,
+    })
+    if entry["cache"] is not None:
+        resp["cache_stats"] = _live_cache_stats(entry["cache"])
+    if entry["bank"] is not None:
+        resp["device_summary"] = entry["bank"].summary()
+    return jsonify(resp)
+
+
+@app.route("/live/tick", methods=["POST"])
+def live_tick():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "JSON body must be an object"}), 400
+    session_id = body.get("session")
+    if not isinstance(session_id, str):
+        return jsonify({"error": "'session' must be a string"}), 400
+    cycles = _coerce_int(body.get("cycles", 200), 200)
+    if cycles is None:
+        return jsonify({"error": "'cycles' must be an integer"}), 400
+    cycles = max(1, min(cycles, LIVE_TICK_MAX))
+
+    with _LIVE_LOCK:
+        entry = _LIVE_SESSIONS.get(session_id)
+    if entry is None:
+        return jsonify({"error": "unknown or expired session"}), 400
+
+    with entry["lock"]:
+        if _LIVE_SESSIONS.get(session_id) is not entry:
+            return jsonify({"error": "session was stopped"}), 400
+        states, commits = step_simulation(
+            entry["cpu"], cycles, start_cycle=entry["cycle"],
+            commits=entry["commits"], device_bank=entry["bank"])
+        entry["cycle"] += cycles
+        entry["commits"] = commits
+        entry["last_used"] = time.time()
+        start = entry["cycle"] - len(states) + 1 if states else entry["cycle"]
+        if states and entry["bank"] is not None:
+            _seed_display_baseline(states[0], entry["bank"])
+
+    resp = {
+        "session": session_id,
+        "cycles": states,
+        "cycle_start": start,
+        "cycle_end": entry["cycle"],
+    }
+    if entry["cache"] is not None:
+        resp["cache_stats"] = _live_cache_stats(entry["cache"])
+    if entry["bank"] is not None:
+        resp["device_summary"] = entry["bank"].summary()
+    return jsonify(resp)
+
+
+@app.route("/live/stop", methods=["POST"])
+def live_stop():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "JSON body must be an object"}), 400
+    session_id = body.get("session")
+    if not isinstance(session_id, str):
+        return jsonify({"error": "'session' must be a string"}), 400
+    with _LIVE_LOCK:
+        entry = _LIVE_SESSIONS.pop(session_id, None)
+    return jsonify({"stopped": entry is not None})
 
 
 @app.route("/compare", methods=["POST"])

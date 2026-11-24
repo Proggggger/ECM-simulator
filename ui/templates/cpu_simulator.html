@@ -121,6 +121,13 @@
                     </div>
                     <div class="cpu-sim__cycle-info">
                         <label>Cycles: <input id="num-cycles" type="number" value="75" min="1" max="10000" disabled></label>
+                        <label>Budget: <select id="cycle-budget" title="Explicit run length. 'Unlimited' opens a live session: the server keeps the CPU and streams new cycles, while the page retains only the most recent 900.">
+                            <option value="100">100</option>
+                            <option value="500">500</option>
+                            <option value="1000">1,000</option>
+                            <option value="2000" selected>2,000</option>
+                            <option value="live">Unlimited (live window)</option>
+                        </select></label>
                         <label class="auto-cycles" title="Run until the architectural state settles (registers + data memory unchanged), capped at 10,000 cycles. Untick to set an explicit cycle count (max 2,000).">
                             <input id="auto-cycles" type="checkbox" checked> auto
                         </label>
