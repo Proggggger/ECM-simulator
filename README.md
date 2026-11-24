@@ -105,7 +105,9 @@ Prev / Next / Play / the slider only index into it (there is no per-cycle
   each chunk carries a full framebuffer/palette/pattern baseline so the
   display window stays correct after the window slides, though scrubbing back
   inside a live window may show the most recent completed frame rather than
-  the exact pixels of that older cycle.
+  the exact pixels of that older cycle. Device input in an Unlimited run
+  (`POST /live/event`) is queued onto the running CPU for its next cycle —
+  keystrokes and button presses never restart the session.
 - **Emulated timing** is separate from playback: cycle counts are not wall-clock
   time. The Configurable model's cycle-class costs and clock period (its
   `time_model`) are what express relative hardware timing; playback speed only

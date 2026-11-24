@@ -211,6 +211,25 @@ def test_script_triggers_cycle_pc_and_commit():
     assert bank.input_log == [[3, 0], [3, 1], [4, 2]]
 
 
+def test_add_events_extends_the_script_for_live_input():
+    bank = DeviceBank(script=[
+        {"at": {"cycle": 1}, "buttons": {"mask": 1}},
+    ])
+    assert bank.apply_due(1, 0) == [0]
+    added = bank.add_events([
+        {"at": {"cycle": 4}, "keyboard": {"key": 66}},
+        {"at": {"cycle": 6}, "buttons": {"mask": 2}},
+    ])
+    assert added == 2
+    assert bank.apply_due(3, 0) == []
+    assert bank.apply_due(4, 0) == [1]
+    assert bank.keyboard.fifo == [66]
+    assert bank.apply_due(6, 0) == [2]
+    assert bank.buttons.state == 2
+    assert bank.has_pending() is False
+    assert bank.input_log == [[1, 0], [4, 1], [6, 2]]
+
+
 def test_timer_clock_commits_mode():
     bank = DeviceBank(timer_clock="commits")
     bank.write(TIMER0_BASE + 0x08, 0b001)  # run

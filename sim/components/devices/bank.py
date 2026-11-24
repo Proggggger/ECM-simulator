@@ -83,6 +83,20 @@ class DeviceBank:
         not declare a waiting program complete)."""
         return any(not f for f in self._fired)
 
+    def add_events(self, events) -> int:
+        """Append events to the live script and return how many were added.
+
+        Used by ``/live/event``: a running session cannot re-run its trace, so
+        new input is scheduled for the next cycle instead of restarting. The
+        caller does not fire them; ``apply_due`` picks them up on the next tick.
+        """
+        added = 0
+        for ev in events or []:
+            self.script.append(self._normalize_event(ev))
+            self._fired.append(False)
+            added += 1
+        return added
+
     def _apply(self, payload: dict) -> None:
         kb = payload.get("keyboard")
         if isinstance(kb, dict) and "key" in kb:

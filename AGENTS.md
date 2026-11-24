@@ -206,6 +206,13 @@ window drops per-cycle device deltas, the first state of every tick carries a
 full display `baseline`; the UI seeds its framebuffer cache from it and shifts
 its `frame.applied` / `irqLog.applied` indices on `onWindowSlide`.
 
+`/live/event` is how device input reaches a live run: unlike `/simulate` (which
+re-runs from cycle 0 with an extended script), it appends to
+`DeviceBank.add_events`, stamped at the session's current cycle, so the next
+tick applies it. The route is only valid when the session was started with
+devices enabled; the UI posts keyboard/button payloads there whenever
+`liveSession` is active and falls back to the replay path otherwise.
+
 ### Add a UI datapath block
 
 1. Emit matching component/port state from the simulator's `get_state()`.

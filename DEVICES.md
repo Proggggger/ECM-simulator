@@ -284,7 +284,9 @@ focused one. Windows raise on focus; the launcher closes on an outside click.
 - **Display** paints the framebuffer + sprites for the scrubbed cycle and shows
   a palette strip.
 - **Keyboard**: click the capture area, then type. Keys are appended to the
-  input script at the scrubbed cycle and the run is re-simulated (debounced).
+  input script at the scrubbed cycle and the run is re-simulated (debounced);
+  in an Unlimited (live) run they are injected into the running session for
+  the next cycle instead, without restarting it.
 - **Buttons**: click a button to toggle it into the held mask.
 - **SEG7** renders the eight digits as seven-segment SVGs.
 - **Timers** show count/compare/prescaler with RUN / PER / IRQ / MATCH chips.

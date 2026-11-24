@@ -3,7 +3,9 @@
  * The windows are pure views over `cycleData[i].dmem.devices` (the snapshot
  * the MMIO bus emits each cycle). Opening any window opts the next run into
  * the device bus; keyboard/button input is appended to a script and the whole
- * program is re-simulated, so every scrub position stays replayable.
+ * program is re-simulated, so every scrub position stays replayable. A live
+ * (Unlimited) session cannot replay, so its input goes to the running CPU via
+ * `/live/event` and lands on the next cycle instead of restarting the run.
  *
  * The framebuffer, palette, and sprite patterns arrive as per-cycle deltas;
  * `syncFrame` replays them into typed arrays so scrubbing forward is O(1)
@@ -34,8 +36,14 @@
     let rerunTimer = null;
     let rerunInFlight = false;
     let rerunQueued = false;
+    let liveQueue = [];         // input waiting to be posted to the live CPU
+    let liveFlushTimer = null;
     let pendingButtonMask = null;
     let lastProgramText = null;  // clears scripted input when the program changes
+
+    function inLiveSession() {
+        return typeof liveSession !== 'undefined' && !!liveSession;
+    }
 
     // ── framebuffer / IRQ replay caches ─────────────────────────────
     const frame = {
@@ -216,6 +224,18 @@
 
     function queueEvent(payload) {
         if (typeof currentCycle !== 'number') return;
+        if (inLiveSession()) {
+            // A live trace cannot be replayed: post the input to the running
+            // CPU so it lands on the next cycle. Coalesce bursts (key repeat,
+            // button toggles) into one request.
+            liveQueue.push(payload);
+            if (currentCycle < cycleData.length - 1) {
+                displayCycle(cycleData.length - 1);   // input acts at the head
+            }
+            if (liveFlushTimer) clearTimeout(liveFlushTimer);
+            liveFlushTimer = setTimeout(flushLiveEvents, 30);
+            return;
+        }
         // Live windows are buffer-relative; the script wants the absolute clock.
         const st = cycleData && cycleData[currentCycle];
         const abs = (st && typeof st._cycle === 'number') ? st._cycle : currentCycle;
@@ -225,8 +245,36 @@
         rerunTimer = setTimeout(() => { rerunTimer = null; requestRerun('end'); }, 70);
     }
 
+    function flushLiveEvents() {
+        liveFlushTimer = null;
+        const events = liveQueue;
+        liveQueue = [];
+        if (!events.length || !inLiveSession()) return;
+        const sid = liveSession;
+        fetch(`${API}/live/event`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ session: sid, events }),
+        }).then((res) => res.json()).then((data) => {
+            if (data && data.error) {
+                console.warn('Live input rejected:', data.error);
+                stopLiveSession();
+            }
+        }).catch((err) => {
+            console.warn('Live input failed:', err);
+            stopLiveSession();
+        });
+    }
+
     resetInputsBtn.addEventListener('click', () => {
         inputEvents = [];
+        pendingButtonMask = null;
+        if (inLiveSession()) {
+            // The session already consumed past input; just release held keys.
+            liveQueue = [];
+            queueEvent({ buttons: { mask: 0 } });
+            return;
+        }
         requestRerun();
     });
 
@@ -239,6 +287,8 @@
         irqLog.applied = -1;
         irqLog.takes = null;
         irqLog.lines = [];
+        liveQueue = [];
+        if (liveFlushTimer) { clearTimeout(liveFlushTimer); liveFlushTimer = null; }
         pendingButtonMask = null;
         // Events beyond the new trace can never fire; drop them so they do
         // not hold the run open (has_pending) after a shorter program. A live
@@ -348,7 +398,7 @@
             + '<div class="dev-fifo" data-f="fifo"></div>'
             + '<div class="section-title">Held keys</div>'
             + '<div class="dev-fifo" data-f="held"></div>'
-            + '<div class="device-window__hint">Keystrokes are appended to the script at the scrubbed cycle and the program is re-simulated. Reads are pure; only an ACK store consumes.</div>';
+            + '<div class="device-window__hint">Keystrokes are appended to the script at the scrubbed cycle and the program is re-simulated; in an Unlimited run they are injected into the running session on the next cycle. Reads are pure; only an ACK store consumes.</div>';
     }
 
     function buildButtons(body) {
@@ -360,7 +410,7 @@
             + '<div class="devrow"><span class="devrow__k">STATE</span><span class="devrow__v" data-f="state">0x00</span></div>'
             + '<div class="devrow"><span class="devrow__k">EDGE (W1C)</span><span class="devrow__v" data-f="edge">0x00</span></div>'
             + '<div class="devrow"><span class="devrow__k">IRQ_MASK</span><span class="devrow__v" data-f="mask">0x00</span></div>'
-            + '<div class="device-window__hint">Click a button to toggle it. The new mask is injected at the scrubbed cycle; the edge latch records what changed.</div>';
+            + '<div class="device-window__hint">Click a button to toggle it. The new mask is injected at the scrubbed cycle (or into the running session, for Unlimited); the edge latch records what changed.</div>';
         body.innerHTML = html;
     }
 

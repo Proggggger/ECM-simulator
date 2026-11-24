@@ -5,6 +5,7 @@ GET  /topology/<preset>   -> nodes + edges for the UI block diagram
 POST /simulate            -> per-cycle state for every component
 POST /live/start          -> open a stateful session (unlimited runs)
 POST /live/tick           -> advance a live session, return the new cycles
+POST /live/event          -> queue device input on a running live session
 POST /live/stop           -> drop a live session
 GET  /presets             -> structured list of ISAs and execution models
 GET  /isa/<name>          -> register names, description, demo program
@@ -73,6 +74,7 @@ MAX_PROGRAM_WORDS = 4096
 LIVE_TICK_MAX = 2000
 LIVE_MAX_SESSIONS = 8
 LIVE_IDLE_TTL = 120.0        # seconds
+LIVE_MAX_EVENTS = 64         # input events accepted in one /live/event call
 _LIVE_SESSIONS = {}
 _LIVE_LOCK = threading.Lock()
 
@@ -805,6 +807,52 @@ def _seed_display_baseline(state, bank):
         slot["baseline"] = display.baseline()
 
 
+def _normalize_live_events(raw):
+    """Validate live input payloads; returns bank-ready dicts without ``at``."""
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("'events' must be a non-empty list")
+    if len(raw) > LIVE_MAX_EVENTS:
+        raise ValueError(f"too many events (max {LIVE_MAX_EVENTS})")
+    events = []
+    for ev in raw:
+        if not isinstance(ev, dict):
+            raise ValueError("each event must be an object")
+        unknown = set(ev) - {"keyboard", "buttons", "seg7", "at"}
+        if unknown:
+            raise ValueError(f"unknown event field '{sorted(unknown)[0]}'")
+        payload = {}
+        kb = ev.get("keyboard")
+        if kb is not None:
+            if not isinstance(kb, dict) or "key" not in kb:
+                raise ValueError("keyboard event needs 'key'")
+            try:
+                payload["keyboard"] = {"key": int(kb["key"]) & 0xFF,
+                                       "down": bool(kb.get("down", True))}
+            except (TypeError, ValueError):
+                raise ValueError("keyboard 'key' must be an integer")
+        btns = ev.get("buttons")
+        if btns is not None:
+            if not isinstance(btns, dict) or "mask" not in btns:
+                raise ValueError("buttons event needs 'mask'")
+            try:
+                payload["buttons"] = {"mask": int(btns["mask"]) & 0xFF}
+            except (TypeError, ValueError):
+                raise ValueError("buttons 'mask' must be an integer")
+        seg = ev.get("seg7")
+        if seg is not None:
+            if not isinstance(seg, dict) or "digits" not in seg:
+                raise ValueError("seg7 event needs 'digits'")
+            try:
+                digits = [int(d) & 0x1F for d in list(seg["digits"])[:8]]
+            except (TypeError, ValueError):
+                raise ValueError("seg7 'digits' must hold integers")
+            payload["seg7"] = {"digits": digits}
+        if not payload:
+            raise ValueError("event has no keyboard/buttons/seg7 payload")
+        events.append(payload)
+    return events
+
+
 @app.route("/live/start", methods=["POST"])
 def live_start():
     body = request.get_json(silent=True)
@@ -894,6 +942,46 @@ def live_tick():
     if entry["bank"] is not None:
         resp["device_summary"] = entry["bank"].summary()
     return jsonify(resp)
+
+
+@app.route("/live/event", methods=["POST"])
+def live_event():
+    """Queue device input on a running live session.
+
+    A live trace cannot be replayed, so input is scheduled for the session's
+    next cycle instead of restarting it. Bodies are the same payloads the
+    /simulate device script accepts, minus the trigger (the server stamps the
+    absolute cycle).
+    """
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "JSON body must be an object"}), 400
+    session_id = body.get("session")
+    if not isinstance(session_id, str):
+        return jsonify({"error": "'session' must be a string"}), 400
+    with _LIVE_LOCK:
+        entry = _LIVE_SESSIONS.get(session_id)
+    if entry is None:
+        return jsonify({"error": "unknown or expired session"}), 400
+    if entry["bank"] is None:
+        return jsonify({"error": "devices are not enabled for this run"}), 400
+    try:
+        events = _normalize_live_events(body.get("events"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    with entry["lock"]:
+        if _LIVE_SESSIONS.get(session_id) is not entry:
+            return jsonify({"error": "session was stopped"}), 400
+        at_cycle = entry["cycle"]
+        entry["bank"].add_events(
+            [{"at": {"cycle": at_cycle}, **payload} for payload in events])
+        entry["last_used"] = time.time()
+    return jsonify({
+        "session": session_id,
+        "queued": len(events),
+        "at_cycle": at_cycle,
+    })
 
 
 @app.route("/live/stop", methods=["POST"])

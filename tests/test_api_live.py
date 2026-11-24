@@ -1,10 +1,11 @@
 """
-API tests for the live-session routes (/live/start, /live/tick, /live/stop).
+API tests for the live-session routes (/live/start, /live/tick, /live/event,
+/live/stop).
 
 A live session keeps the CPU on the server so a run can continue indefinitely;
 each tick returns only the new per-cycle snapshots. These tests pin the
-absolute cycle numbering, session lifecycle, input validation, and that two
-sessions advance independently.
+absolute cycle numbering, session lifecycle, input validation, device input
+injection, and that two sessions advance independently.
 """
 import os
 import sys
@@ -116,6 +117,82 @@ class LiveSessionAPITest(unittest.TestCase):
         self._tick(a, 7)
         state_b = self._tick(b, 3).get_json()["cycles"][-1]
         self.assertEqual(state_b["_cycle"], 3)
+
+    def test_live_input_lands_on_the_next_cycle(self):
+        sid = self._start(devices={"enabled": True})["session"]
+        self._tick(sid, 5)
+
+        queued = self.client.post("/live/event", json={
+            "session": sid,
+            "events": [{"keyboard": {"key": 0x41}},
+                       {"buttons": {"mask": 0x05}}],
+        })
+        self.assertEqual(queued.status_code, 200, queued.get_data(as_text=True))
+        body = queued.get_json()
+        self.assertEqual(body["queued"], 2)
+        self.assertEqual(body["at_cycle"], 5)     # no restart, just the head
+
+        data = self._tick(sid, 3).get_json()
+        self.assertEqual(data["cycle_start"], 6)  # numbering keeps going
+        states = data["cycles"]
+        dev = states[-1]["dmem"]["devices"]
+        self.assertEqual(dev["keyboard"]["fifo"], [0x41])
+        self.assertEqual(dev["keyboard"]["held"], [0x41])
+        self.assertEqual(dev["buttons"]["state"], 0x05)
+        # The event is stamped on the cycle where it fired, so scrubbing back
+        # still shows it among the retained snapshots.
+        fired = [s for s in states if s["dmem"]["devices"]["inputs"]]
+        self.assertEqual(len(fired), 1)
+        self.assertEqual(fired[0]["_cycle"], 6)
+        self.assertEqual(fired[0]["dmem"]["devices"]["keyboard"]["level"], 1)
+
+        released = self.client.post("/live/event", json={
+            "session": sid,
+            "events": [{"keyboard": {"key": 0x41, "down": False}}],
+        })
+        self.assertEqual(released.status_code, 200)
+        dev = self._tick(sid, 1).get_json()["cycles"][-1]["dmem"]["devices"]
+        self.assertEqual(dev["keyboard"]["held"], [])
+        self.assertEqual(dev["keyboard"]["fifo"], [0x41])   # only ACK pops
+
+    def test_live_event_validation(self):
+        sid = self._start(devices={"enabled": True})["session"]
+        no_devices = self._start()["session"]
+        stopped = self._start(devices={"enabled": True})["session"]
+        self.client.post("/live/stop", json={"session": stopped})
+        self._sessions.remove(stopped)
+
+        cases = [
+            self.client.post("/live/event", json=["not", "an", "object"]),
+            self.client.post("/live/event",
+                             json={"session": 5, "events": [{"buttons": {"mask": 1}}]}),
+            self.client.post("/live/event",
+                             json={"session": "does-not-exist",
+                                   "events": [{"buttons": {"mask": 1}}]}),
+            self.client.post("/live/event",
+                             json={"session": stopped,
+                                   "events": [{"buttons": {"mask": 1}}]}),
+            self.client.post("/live/event",
+                             json={"session": no_devices,
+                                   "events": [{"buttons": {"mask": 1}}]}),
+            self.client.post("/live/event", json={"session": sid, "events": []}),
+            self.client.post("/live/event", json={"session": sid,
+                                                  "events": [{}]}),
+            self.client.post("/live/event", json={"session": sid,
+                                                  "events": [{"nope": 1}]}),
+            self.client.post("/live/event", json={"session": sid,
+                                                  "events": [{"keyboard": {}}]}),
+            self.client.post("/live/event", json={"session": sid,
+                                                  "events": [{"buttons": {"mask": "x"}}]}),
+            self.client.post("/live/event", json={"session": sid,
+                                                  "events": [{"seg7": {"digits": ["x"]}}]}),
+            self.client.post("/live/event",
+                             json={"session": sid,
+                                   "events": [{"buttons": {"mask": 1}}] * 65}),
+        ]
+        for resp in cases:
+            self.assertEqual(resp.status_code, 400, resp.get_data(as_text=True))
+            self.assertIn("error", resp.get_json())
 
     def test_tick_clamps_the_chunk_size(self):
         sid = self._start()["session"]
