@@ -56,6 +56,7 @@ const btnRun       = document.getElementById('btn-run');
 const btnPrev      = document.getElementById('btn-prev');
 const btnNext      = document.getElementById('btn-next');
 const btnPlay      = document.getElementById('btn-play');
+const playSpeedSel = document.getElementById('play-speed');
 const slider       = document.getElementById('cycle-slider');
 const cycleLabel   = document.getElementById('cycle-label');
 const progInput    = document.getElementById('program-input');
@@ -2663,6 +2664,26 @@ btnRun.addEventListener('click', async () => {
 slider.addEventListener('input', () => displayCycle(parseInt(slider.value)));
 btnPrev.addEventListener('click', () => displayCycle(currentCycle - 1));
 btnNext.addEventListener('click', () => displayCycle(currentCycle + 1));
+// Base playback rate: one cycle every 400 ms (2.5 c/s). The speed selector
+// divides that interval; a slow render simply coalesces ticks.
+const PLAY_BASE_MS = 400;
+function playIntervalMs() {
+    const factor = parseFloat(playSpeedSel.value) || 1;
+    return Math.max(1, Math.round(PLAY_BASE_MS / factor));
+}
+function startPlayback() {
+    clearInterval(playTimer);
+    playTimer = setInterval(() => {
+        if (currentCycle >= cycleData.length - 1) {
+            playing = false;
+            clearInterval(playTimer);
+            btnPlay.innerHTML = '&#9654; Play';
+            if (window.DevicesUI && DevicesUI.onPlay) DevicesUI.onPlay(false);
+            return;
+        }
+        displayCycle(currentCycle + 1);
+    }, playIntervalMs());
+}
 btnPlay.addEventListener('click', () => {
     if (playing) {
         playing = false;
@@ -2673,17 +2694,11 @@ btnPlay.addEventListener('click', () => {
         playing = true;
         btnPlay.innerHTML = '&#9646;&#9646; Pause';
         if (window.DevicesUI && DevicesUI.onPlay) DevicesUI.onPlay(true);
-        playTimer = setInterval(() => {
-            if (currentCycle >= cycleData.length - 1) {
-                playing = false;
-                clearInterval(playTimer);
-                btnPlay.innerHTML = '&#9654; Play';
-                if (window.DevicesUI && DevicesUI.onPlay) DevicesUI.onPlay(false);
-                return;
-            }
-            displayCycle(currentCycle + 1);
-        }, 400);
+        startPlayback();
     }
+});
+playSpeedSel.addEventListener('change', () => {
+    if (playing) startPlayback();
 });
 
 // Keyboard shortcuts
