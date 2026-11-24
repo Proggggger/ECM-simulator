@@ -79,6 +79,24 @@ python3 appctl.py test               # forwards args to pytest, e.g. '-k riscv'
 Open <http://127.0.0.1:5051> for the simulator, or `/lab` for the Program Lab
 (Core-C editor ↔ generated assembly ↔ live mini-CPU).
 
+### Playback and timing
+
+A run is precomputed: `POST /simulate` returns the complete per-cycle trace, and
+Prev / Next / Play / the slider only index into it (there is no `/step` endpoint).
+
+- **Playback speed** is in trace cycles per second: `1×` = 2.5 c/s, up to
+  `Max` ≈ 3600 c/s. High rates advance several cycles per animation frame, so
+  intermediate frames are skipped visually — the state shown for any cycle is
+  exact, and playback speed never changes results.
+- **Auto cycles** runs to completion and stops after 64 architecturally quiet
+  cycles; explicit runs are capped at 2,000 cycles and auto runs at 10,000. A
+  trace that stops early means the program settled (or a polling loop went
+  quiet), not that it was truncated.
+- **Emulated timing** is separate from playback: cycle counts are not wall-clock
+  time. The Configurable model's cycle-class costs and clock period (its
+  `time_model`) are what express relative hardware timing; playback speed only
+  changes how fast you watch.
+
 ## Architecture
 
 - **`sim/component/`** — the framework: `Port`/`ComponentBase` (declare I/O and

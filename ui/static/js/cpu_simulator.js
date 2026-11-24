@@ -19,7 +19,9 @@ let currentCycle = 0;
 // instead of jumping back to cycle 0.
 let restoreCycleAfterRun = null;
 let playing = false;
-let playTimer = null;
+let playRaf = null;
+let playAcc = 0;
+let playLast = 0;
 let layoutEngine = null;
 let currentLayout = null;
 
@@ -2664,30 +2666,51 @@ btnRun.addEventListener('click', async () => {
 slider.addEventListener('input', () => displayCycle(parseInt(slider.value)));
 btnPrev.addEventListener('click', () => displayCycle(currentCycle - 1));
 btnNext.addEventListener('click', () => displayCycle(currentCycle + 1));
-// Base playback rate: one cycle every 400 ms (2.5 c/s). The speed selector
-// divides that interval; a slow render simply coalesces ticks.
-const PLAY_BASE_MS = 400;
-function playIntervalMs() {
-    const factor = parseFloat(playSpeedSel.value) || 1;
-    return Math.max(1, Math.round(PLAY_BASE_MS / factor));
+// Playback rate in trace cycles per second. The player is time-based on
+// requestAnimationFrame: at high rates it advances several cycles per screen
+// refresh, so it is not limited by the 4 ms setTimeout/setInterval clamp.
+// Skipped cycles are just not painted; the trace is precomputed, so playback
+// speed never changes the simulated results.
+const PLAY_RATES = {
+    '1': 2.5, '4': 10, '10': 25, '30': 75,
+    '100': 250, '300': 750, 'max': 3600,
+};
+function playRate() {
+    return PLAY_RATES[playSpeedSel.value] || PLAY_RATES['1'];
+}
+function stopPlayback() {
+    if (playRaf) cancelAnimationFrame(playRaf);
+    playRaf = null;
+}
+function playbackFrame(now) {
+    // Cap the delta so returning from a background tab does not leap forward.
+    const dt = Math.min(200, now - playLast);
+    playLast = now;
+    playAcc += dt * playRate() / 1000;
+    const steps = Math.floor(playAcc);
+    if (steps > 0) {
+        playAcc -= steps;
+        displayCycle(Math.min(currentCycle + steps, cycleData.length - 1));
+    }
+    if (currentCycle >= cycleData.length - 1) {
+        playing = false;
+        playRaf = null;
+        btnPlay.innerHTML = '&#9654; Play';
+        if (window.DevicesUI && DevicesUI.onPlay) DevicesUI.onPlay(false);
+        return;
+    }
+    playRaf = requestAnimationFrame(playbackFrame);
 }
 function startPlayback() {
-    clearInterval(playTimer);
-    playTimer = setInterval(() => {
-        if (currentCycle >= cycleData.length - 1) {
-            playing = false;
-            clearInterval(playTimer);
-            btnPlay.innerHTML = '&#9654; Play';
-            if (window.DevicesUI && DevicesUI.onPlay) DevicesUI.onPlay(false);
-            return;
-        }
-        displayCycle(currentCycle + 1);
-    }, playIntervalMs());
+    stopPlayback();
+    playAcc = 0;
+    playLast = performance.now();
+    playRaf = requestAnimationFrame(playbackFrame);
 }
 btnPlay.addEventListener('click', () => {
     if (playing) {
         playing = false;
-        clearInterval(playTimer);
+        stopPlayback();
         btnPlay.innerHTML = '&#9654; Play';
         if (window.DevicesUI && DevicesUI.onPlay) DevicesUI.onPlay(false);
     } else {

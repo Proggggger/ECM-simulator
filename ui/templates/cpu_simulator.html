@@ -357,12 +357,18 @@
             <span id="cycle-label">Cycle 0</span>
             <button id="btn-next" class="btn btn--sm" disabled>Next &raquo;</button>
             <button id="btn-play" class="btn btn--sm" disabled>&#9654; Play</button>
-            <select id="play-speed" title="Playback speed (cycles per second)">
+            <select id="play-speed" title="Playback speed in trace cycles per second. The trace is precomputed, so speed changes only what you see; at high rates intermediate cycles are skipped, never altered.">
                 <option value="1" selected>1&times; &middot; 2.5 c/s</option>
                 <option value="4">4&times; &middot; 10 c/s</option>
                 <option value="10">10&times; &middot; 25 c/s</option>
                 <option value="30">30&times; &middot; 75 c/s</option>
+                <option value="100">100&times; &middot; 250 c/s</option>
+                <option value="300">300&times; &middot; 750 c/s</option>
+                <option value="max">Max &middot; 3600 c/s</option>
             </select>
+            <span class="playback-note">Playback = trace cycles per second (1&times; = 2.5 c/s).
+                High speeds skip intermediate frames; the trace is precomputed, so
+                results never change. Emulated timing is shown by the Configurable model.</span>
         </footer>
 
         <!-- Component detail slide-out panel -->

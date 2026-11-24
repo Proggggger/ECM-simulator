@@ -807,10 +807,18 @@ marker#arrowhead path { fill: var(--text-dim); }
 .cpu-sim__scrubber {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
+    row-gap: 2px;
     padding: 8px 20px;
     background: var(--bg-card);
     border-top: 1px solid var(--border);
+}
+.playback-note {
+    flex-basis: 100%;
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    line-height: 1.3;
 }
 #cycle-slider {
     flex: 1;
