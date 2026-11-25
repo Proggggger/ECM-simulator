@@ -43,6 +43,9 @@ class DeviceBank:
         self._fired = [False] * len(self.script)
         self.input_log = []       # [[cycle, event_index], ...]
         self._applied_now = []
+        # Stream mode: keep display/input deltas until the chunk's one snapshot
+        # instead of dropping them at the start of the next cycle.
+        self._hold_deltas = False
 
     # ── script ───────────────────────────────────────────────────────
     @staticmethod
@@ -57,7 +60,8 @@ class DeviceBank:
         ``pc`` triggers match the fetch group ``[pc, pc_end)`` about to issue,
         so the event lands at the same program point on every model.
         """
-        self._applied_now = []
+        if not self._hold_deltas:
+            self._applied_now = []
         for i, ev in enumerate(self.script):
             if self._fired[i]:
                 continue
@@ -167,7 +171,21 @@ class DeviceBank:
     # ── clock ────────────────────────────────────────────────────────
     def begin_cycle(self) -> None:
         """Drop last cycle's dirty deltas, before this cycle's stores land."""
+        if not self._hold_deltas:
+            self.display.begin_cycle()
+
+    def set_hold_deltas(self, hold: bool) -> None:
+        """Keep dirty deltas and applied inputs until :meth:`flush_deltas`.
+
+        A live 'stream' tick snapshots once per chunk, so dropping per-cycle
+        deltas would lose every write that did not land on the final cycle.
+        """
+        self._hold_deltas = bool(hold)
+
+    def flush_deltas(self) -> None:
+        """Clear held deltas after the chunk's snapshot has been taken."""
         self.display.begin_cycle()
+        self._applied_now = []
 
     def step(self) -> None:
         """Advance one CPU clock edge: timers, frame counter, sound, pending."""

@@ -5,6 +5,7 @@ GET  /topology/<preset>   -> nodes + edges for the UI block diagram
 POST /simulate            -> per-cycle state for every component
 POST /live/start          -> open a stateful session (unlimited runs)
 POST /live/tick           -> advance a live session, return the new cycles
+                            (snapshot="cycle" per cycle, "tick" one per chunk)
 POST /live/event          -> queue device input on a running live session
 POST /live/stop           -> drop a live session
 GET  /presets             -> structured list of ISAs and execution models
@@ -72,6 +73,7 @@ MAX_PROGRAM_WORDS = 4096
 # Live sessions: unbounded runs need server-held state, so the session budget
 # is a count of CPU objects, not simulation cycles. Ticks are client-driven.
 LIVE_TICK_MAX = 2000
+LIVE_SNAPSHOT_MODES = ("cycle", "tick")
 LIVE_MAX_SESSIONS = 8
 LIVE_IDLE_TTL = 120.0        # seconds
 LIVE_MAX_EVENTS = 64         # input events accepted in one /live/event call
@@ -912,6 +914,10 @@ def live_tick():
     if cycles is None:
         return jsonify({"error": "'cycles' must be an integer"}), 400
     cycles = max(1, min(cycles, LIVE_TICK_MAX))
+    snapshot = body.get("snapshot", "cycle")
+    if snapshot not in LIVE_SNAPSHOT_MODES:
+        return jsonify({"error": "'snapshot' must be 'cycle' or 'tick'"}), 400
+    stream = snapshot == "tick"
 
     with _LIVE_LOCK:
         entry = _LIVE_SESSIONS.get(session_id)
@@ -921,15 +927,27 @@ def live_tick():
     with entry["lock"]:
         if _LIVE_SESSIONS.get(session_id) is not entry:
             return jsonify({"error": "session was stopped"}), 400
-        states, commits = step_simulation(
-            entry["cpu"], cycles, start_cycle=entry["cycle"],
-            commits=entry["commits"], device_bank=entry["bank"])
+        bank = entry["bank"]
+        if bank is not None:
+            # One snapshot per chunk: keep the per-cycle display/input deltas
+            # so the frames written before the final cycle still paint.
+            bank.set_hold_deltas(stream)
+        try:
+            states, commits = step_simulation(
+                entry["cpu"], cycles, start_cycle=entry["cycle"],
+                commits=entry["commits"], device_bank=bank,
+                snapshot_each=not stream)
+        finally:
+            if bank is not None:
+                bank.set_hold_deltas(False)
         entry["cycle"] += cycles
         entry["commits"] = commits
         entry["last_used"] = time.time()
         start = entry["cycle"] - len(states) + 1 if states else entry["cycle"]
-        if states and entry["bank"] is not None:
-            _seed_display_baseline(states[0], entry["bank"])
+        if states and bank is not None:
+            _seed_display_baseline(states[0], bank)
+            if stream:
+                bank.flush_deltas()
 
     resp = {
         "session": session_id,

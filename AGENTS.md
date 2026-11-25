@@ -206,6 +206,18 @@ window drops per-cycle device deltas, the first state of every tick carries a
 full display `baseline`; the UI seeds its framebuffer cache from it and shifts
 its `frame.applied` / `irqLog.applied` indices on `onWindowSlide`.
 
+`/live/tick` also accepts `snapshot: "cycle"` (default, one state per cycle) or
+`"tick"` (one state per chunk, ~5× faster because `get_cycle_state` dominates a
+live tick). Tick mode passes `snapshot_each=False` to `step_simulation` and
+wraps the chunk in `DeviceBank.set_hold_deltas(True)` / `flush_deltas()` so the
+display's dirty dicts and applied-input list accumulate instead of being cleared
+each cycle; the chunk's single state carries the whole chunk's deltas plus the
+baseline. Its rolling window is 120 states (they are chunks apart). In full
+history mode the window is at least one whole chunk (900 states, raised to
+1,200/2,000 by the fast speed presets); it must never be smaller than a chunk,
+or the trim would drop the only baseline and device replay would start from
+zeros (sprites lost their pattern/palette content).
+
 `/live/event` is how device input reaches a live run: unlike `/simulate` (which
 re-runs from cycle 0 with an extended script), it appends to
 `DeviceBank.add_events`, stamped at the session's current cycle, so the next

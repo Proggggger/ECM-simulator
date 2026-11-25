@@ -520,6 +520,16 @@ select:focus, input:focus {
 }
 .cpu-sim__cycle-info input { width: 70px; }
 .cpu-sim__cycle-info input[type="number"]:disabled { opacity: 0.55; }
+#live-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+#live-controls[hidden] { display: none !important; }
+#live-controls select {
+    padding: 3px 6px;
+    font-size: 0.72rem;
+}
 .auto-cycles {
     display: inline-flex;
     align-items: center;

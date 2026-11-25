@@ -194,6 +194,77 @@ class LiveSessionAPITest(unittest.TestCase):
             self.assertEqual(resp.status_code, 400, resp.get_data(as_text=True))
             self.assertIn("error", resp.get_json())
 
+    def _tick_stream(self, sid, cycles):
+        return self.client.post("/live/tick",
+                                json={"session": sid, "cycles": cycles,
+                                      "snapshot": "tick"})
+
+    def test_stream_tick_returns_only_the_chunk_end(self):
+        sid = self._start()["session"]
+        data = self._tick_stream(sid, 20).get_json()
+        self.assertEqual(len(data["cycles"]), 1)
+        self.assertEqual(data["cycles"][0]["_cycle"], 20)
+        self.assertEqual(data["cycle_start"], 20)
+        self.assertEqual(data["cycle_end"], 20)
+
+        second = self._tick_stream(sid, 15).get_json()
+        self.assertEqual(len(second["cycles"]), 1)
+        self.assertEqual(second["cycles"][0]["_cycle"], 35)
+
+    def test_stream_matches_per_cycle_registers(self):
+        full = self._start()["session"]
+        stream = self._start()["session"]
+        full_state = self._tick(full, 40).get_json()["cycles"][-1]
+        self._tick_stream(stream, 20)
+        stream_state = self._tick_stream(stream, 20).get_json()["cycles"][-1]
+        self.assertEqual(stream_state["regfile"]["registers"],
+                         full_state["regfile"]["registers"])
+
+    def test_stream_folds_device_deltas_and_flushes_them(self):
+        asm = """
+LUI  t0, 0x00110
+ADDI t1, x0, 0x11
+SW   t1, 0(t0)
+SW   t1, 4(t0)
+LUI  t2, 0x00107
+SW   t1, 256(t2)
+loop:
+BEQ  x0, x0, loop
+"""
+        resp = self.client.post("/live/start", json={
+            "preset": "riscv/single_cycle", "input_mode": "asm",
+            "asm_text": asm, "devices": {"enabled": True}})
+        sid = resp.get_json()["session"]
+        self._sessions.append(sid)
+
+        disp = self._tick_stream(sid, 20).get_json()["cycles"][-1]["dmem"]["devices"]["display"]
+        self.assertEqual(sorted(w for w, v in disp["framebuffers"][0]["dirty"]), [0, 1])
+        self.assertEqual(disp["palette_updates"], [[0, 0x11]])
+
+        # The next chunk writes nothing; its snapshot must start clean.
+        disp = self._tick_stream(sid, 20).get_json()["cycles"][-1]["dmem"]["devices"]["display"]
+        self.assertEqual(disp["framebuffers"][0]["dirty"], [])
+        self.assertEqual(disp["palette_updates"], [])
+
+    def test_stream_reports_inputs_applied_during_the_chunk(self):
+        sid = self._start(devices={"enabled": True})["session"]
+        self._tick(sid, 5)
+        self.client.post("/live/event", json={
+            "session": sid, "events": [{"keyboard": {"key": 0x41}}]})
+        state = self._tick_stream(sid, 4).get_json()["cycles"][-1]
+        dev = state["dmem"]["devices"]
+        self.assertEqual(dev["keyboard"]["fifo"], [0x41])
+        self.assertTrue(dev["inputs"])
+
+    def test_tick_rejects_unknown_snapshot_mode(self):
+        sid = self._start()["session"]
+        for bad in ("nope", 5, None):
+            resp = self.client.post("/live/tick",
+                                    json={"session": sid, "cycles": 2,
+                                          "snapshot": bad})
+            self.assertEqual(resp.status_code, 400, resp.get_data(as_text=True))
+            self.assertIn("error", resp.get_json())
+
     def test_tick_clamps_the_chunk_size(self):
         sid = self._start()["session"]
         data = self._tick(sid, 10 ** 9).get_json()

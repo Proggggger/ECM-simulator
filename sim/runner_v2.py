@@ -84,11 +84,18 @@ def _fetch_window(cpu):
 
 
 def step_simulation(cpu: CPU, num_cycles: int, start_cycle: int = 0,
-                    commits: int = 0, device_bank=None):
+                    commits: int = 0, device_bank=None,
+                    snapshot_each: bool = True):
     """Advance a live CPU by ``num_cycles``, returning ``(states, commits)``.
 
     Unlike :func:`run_simulation` this keeps no history: each state's ``_cycle``
     is its absolute cycle number, so a caller can retain only a sliding window.
+
+    ``snapshot_each=False`` builds only the chunk's final state. Building a
+    snapshot is several times a tick (the dense memory window dominates), so a
+    stream client that does not scrub cycle-by-cycle history runs much faster.
+    Device deltas are kept by the caller holding them across the chunk (see
+    :meth:`DeviceBank.set_hold_deltas`).
     """
     states = []
     for i in range(num_cycles):
@@ -97,9 +104,10 @@ def step_simulation(cpu: CPU, num_cycles: int, start_cycle: int = 0,
             pc, pc_end = _fetch_window(cpu)
             device_bank.apply_due(cycle, commits, pc, pc_end)
         cpu.tick()
-        state = cpu.get_cycle_state()
-        state["_cycle"] = cycle + 1
-        states.append(state)
+        if snapshot_each or i == num_cycles - 1:
+            state = cpu.get_cycle_state()
+            state["_cycle"] = cycle + 1
+            states.append(state)
         if device_bank is not None:
             retired = 1 if _retired_this_cycle(cpu) else 0
             commits += retired

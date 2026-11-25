@@ -24,10 +24,17 @@ let playAcc = 0;
 let playLast = 0;
 
 // Live ("Unlimited") sessions: the server holds the CPU and hands back each
-// tick's new cycles; the page keeps only the most recent LIVE_WINDOW of them.
-const LIVE_WINDOW = 900;
-const LIVE_CHUNK = 300;      // cycles requested per poll
-const LIVE_POLL_MS = 200;
+// tick's new cycles; the page keeps only the most recent liveWindowSize().
+// Stream mode returns one state per tick (device deltas folded in), so its
+// states are whole chunks apart and a smaller window is plenty.
+const LIVE_WINDOW = 900;          // min states kept in "full history" mode
+const LIVE_WINDOW_STREAM = 120;   // states kept in "stream" mode
+const LIVE_SPEEDS = {
+    '1':   {chunk: 300,  poll: 200},
+    '2':   {chunk: 600,  poll: 100},
+    '4':   {chunk: 1200, poll: 50},
+    'max': {chunk: 2000, poll: 0},
+};
 let liveSession = null;
 let liveTimer = null;
 let liveInFlight = false;
@@ -74,6 +81,9 @@ const progInput    = document.getElementById('program-input');
 const numCyclesIn  = document.getElementById('num-cycles');
 const cycleBudgetSel = document.getElementById('cycle-budget');
 const autoCyclesChk = document.getElementById('auto-cycles');
+const liveControls   = document.getElementById('live-controls');
+const liveSpeedSel   = document.getElementById('live-speed');
+const liveSnapshotSel = document.getElementById('live-snapshot');
 
 // "auto" cycles: run to completion server-side; the number input becomes a
 // read-only report of how many cycles the last run actually took.
@@ -99,8 +109,29 @@ if (cycleBudgetSel && autoCyclesChk && numCyclesIn) {
         } else if (v) {
             numCyclesIn.value = v;
         }
+        syncLiveControls();
     });
 }
+
+// Live knobs: speed picks cycles-per-tick/poll delay; snapshot mode trades
+// cycle-exact history for throughput (the server builds far fewer states).
+const LIVE_SPEED_KEY = 'cpu_sim_live_speed';
+const LIVE_SNAPSHOT_KEY = 'cpu_sim_live_snapshot';
+if (liveSpeedSel) {
+    const saved = localStorage.getItem(LIVE_SPEED_KEY);
+    if (saved && LIVE_SPEEDS[saved]) liveSpeedSel.value = saved;
+    liveSpeedSel.addEventListener('change', () => {
+        localStorage.setItem(LIVE_SPEED_KEY, liveSpeedSel.value);
+    });
+}
+if (liveSnapshotSel) {
+    const saved = localStorage.getItem(LIVE_SNAPSHOT_KEY);
+    if (saved === 'cycle' || saved === 'tick') liveSnapshotSel.value = saved;
+    liveSnapshotSel.addEventListener('change', () => {
+        localStorage.setItem(LIVE_SNAPSHOT_KEY, liveSnapshotSel.value);
+    });
+}
+syncLiveControls();
 const regPanel     = document.getElementById('register-panel');
 const svg          = d3.select('#cpu-svg');
 const pipePanel    = document.getElementById('pipeline-panel');
@@ -2703,8 +2734,29 @@ function isLiveBudget() {
         && !(autoCyclesChk && autoCyclesChk.checked));
 }
 
+function liveSpeed() {
+    return LIVE_SPEEDS[(liveSpeedSel && liveSpeedSel.value) || '1']
+        || LIVE_SPEEDS['1'];
+}
+
+function liveSnapshot() {
+    return (liveSnapshotSel && liveSnapshotSel.value) === 'tick' ? 'tick' : 'cycle';
+}
+
+function liveWindowSize() {
+    if (liveSnapshot() === 'tick') return LIVE_WINDOW_STREAM;
+    // Each tick's first state carries the only full display baseline, so a
+    // window smaller than the chunk would drop it and the replay would start
+    // from zeros (sprites lose their pattern/palette). Cover at least one tick.
+    return Math.max(LIVE_WINDOW, liveSpeed().chunk);
+}
+
+function syncLiveControls() {
+    if (liveControls) liveControls.hidden = !isLiveBudget();
+}
+
 function stopLiveSession() {
-    if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+    if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; }
     if (liveSession) {
         const sid = liveSession;
         liveSession = null;
@@ -2744,7 +2796,7 @@ async function startLiveRun(body) {
         restoreCycleAfterRun = null;
         liveSession = data.session;
         btnRun.textContent = 'Stop';
-        liveTimer = setInterval(liveTick, LIVE_POLL_MS);
+        liveTimer = setTimeout(liveTick, liveSpeed().poll);
     } catch (e) {
         console.error('Live start failed:', e);
         alert('Live start failed: ' + e.message);
@@ -2754,14 +2806,23 @@ async function startLiveRun(body) {
 }
 
 async function liveTick() {
-    if (!liveSession || liveInFlight) return;
+    liveTimer = null;
+    if (!liveSession) return;
+    if (liveInFlight) {
+        // A previous session's tick was still returning when this one was
+        // scheduled (Run->Stop->Run); retry rather than stall the new session.
+        liveTimer = setTimeout(liveTick, 50);
+        return;
+    }
     liveInFlight = true;
     const sid = liveSession;
+    const speed = liveSpeed();
     try {
         const res = await fetch(`${API}/live/tick`, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({session: sid, cycles: LIVE_CHUNK}),
+            body: JSON.stringify({session: sid, cycles: speed.chunk,
+                                  snapshot: liveSnapshot()}),
         });
         const data = await res.json();
         if (liveSession !== sid) return;   // stopped while this tick was queued
@@ -2773,6 +2834,11 @@ async function liveTick() {
         stopLiveSession();
     } finally {
         liveInFlight = false;
+        // Self-schedule: the wait starts after the response, so it never
+        // overlaps a tick and 'Max' (0 ms) runs as fast as the server answers.
+        if (liveSession === sid && liveTimer === null) {
+            liveTimer = setTimeout(liveTick, liveSpeed().poll);
+        }
     }
 }
 
@@ -2780,8 +2846,9 @@ function appendLiveStates(states) {
     if (!states.length) return;
     const atEnd = currentCycle >= cycleData.length - 1;
     cycleData = cycleData.concat(states);
-    if (cycleData.length > LIVE_WINDOW) {
-        const dropped = cycleData.length - LIVE_WINDOW;
+    const windowSize = liveWindowSize();
+    if (cycleData.length > windowSize) {
+        const dropped = cycleData.length - windowSize;
         cycleData.splice(0, dropped);
         currentCycle = Math.max(0, currentCycle - dropped);
         // Device replay caches are index-based; shift them with the window.

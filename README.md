@@ -96,9 +96,10 @@ Prev / Next / Play / the slider only index into it (there is no per-cycle
 - **Budget** (`100`–`2,000`, or **Unlimited**) sets the explicit run length.
   Unlimited opens a *live session* instead of precomputing a trace:
   `POST /live/start` builds the CPU once, and the page polls `POST /live/tick`
-  for 300-cycle chunks while the server keeps advancing the same machine. The
-  browser keeps only the most recent **900 snapshots** (a rolling window, so
-  memory stays bounded however long it runs); cycle labels stay absolute and
+  for chunks while the server keeps advancing the same machine. The browser
+  keeps a rolling window of the most recent snapshots (900, or one whole tick
+  when a larger speed setting raises it, so memory stays bounded however long
+  it runs); cycle labels stay absolute and
   scrubbing works inside the retained window. Sessions are in-memory: idle
   ones expire after ~2 minutes, at most 8 are kept, and the deployment must run
   a single worker (the default gunicorn config does). Devices stay live too —
@@ -108,6 +109,15 @@ Prev / Next / Play / the slider only index into it (there is no per-cycle
   the exact pixels of that older cycle. Device input in an Unlimited run
   (`POST /live/event`) is queued onto the running CPU for its next cycle —
   keystrokes and button presses never restart the session.
+- **Live speed** (`1×`/`2×`/`4×`/`Max`) picks the chunk size and poll delay:
+  300 cycles every 200 ms up to 2,000 cycles as soon as the previous chunk
+  returns. **Snapshot mode** picks what each chunk returns: *full history*
+  keeps a state per cycle (exact scrubbing) and grows its window to at least
+  one whole chunk (1,200 / 2,000 states at the fast settings), so the chunk's
+  display baseline is never trimmed away; *stream* builds only the chunk's
+  final state and folds every device write since the previous tick into it.
+  Stream mode is roughly 5× faster (state building dominates a live tick) and
+  keeps a 120-state window; its slider then steps in whole chunks.
 - **Emulated timing** is separate from playback: cycle counts are not wall-clock
   time. The Configurable model's cycle-class costs and clock period (its
   `time_model`) are what express relative hardware timing; playback speed only

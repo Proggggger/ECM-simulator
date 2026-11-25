@@ -128,6 +128,18 @@
                             <option value="2000" selected>2,000</option>
                             <option value="live">Unlimited (live window)</option>
                         </select></label>
+                        <span id="live-controls" hidden>
+                            <select id="live-speed" title="How many cycles Unlimited asks for per tick, and how long it waits between ticks. Bigger chunks run faster; the scrubber keeps a shorter wall-clock history.">
+                                <option value="1" selected>1&times; &middot; 300 cyc</option>
+                                <option value="2">2&times; &middot; 600 cyc</option>
+                                <option value="4">4&times; &middot; 1,200 cyc</option>
+                                <option value="max">Max &middot; 2,000 cyc</option>
+                            </select>
+                            <select id="live-snapshot" title="Full history keeps a snapshot for every cycle so the scrubber is exact. Stream builds one snapshot per tick (much faster) and folds every device write since the previous tick into it; live scrubbing then steps in whole ticks.">
+                                <option value="cycle" selected>full history</option>
+                                <option value="tick">stream &middot; 1/tick</option>
+                            </select>
+                        </span>
                         <label class="auto-cycles" title="Run until the architectural state settles (registers + data memory unchanged), capped at 10,000 cycles. Untick to set an explicit cycle count (max 2,000).">
                             <input id="auto-cycles" type="checkbox" checked> auto
                         </label>
