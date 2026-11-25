@@ -48,6 +48,7 @@
     let liveReleaseTimer = null;
     let lastButtonPressAt = 0;
     const BUTTON_PULSE = 64;        // trace mode: pulse width in cycles
+    const INPUT_TAIL = 64;          // room left after input stamped at the trace end
     // Live ticks are 200 ms apart; a quicker tap would be stamped at the same
     // cycle as its press and never seen by the program.
     const BUTTON_MIN_HOLD_MS = 260;
@@ -273,9 +274,7 @@
             return;
         }
         // Live windows are buffer-relative; the script wants the absolute clock.
-        const st = cycleData && cycleData[currentCycle];
-        const abs = (st && typeof st._cycle === 'number') ? st._cycle : currentCycle;
-        inputEvents.push({ at: { cycle: Math.max(0, abs) }, ...payload });
+        inputEvents.push({ at: { cycle: scriptCycle() }, ...payload });
         if (inputEvents.length > 400) inputEvents = inputEvents.slice(-400);
         if (rerunTimer) clearTimeout(rerunTimer);
         rerunTimer = setTimeout(() => {
@@ -452,7 +451,7 @@
             + '<div class="dev-fifo" data-f="fifo"></div>'
             + '<div class="section-title">Held keys</div>'
             + '<div class="dev-fifo" data-f="held"></div>'
-            + '<div class="device-window__hint">Keystrokes are appended to the script at the scrubbed cycle and the program is re-simulated; in an Unlimited run they are injected into the running session on the next cycle. Reads are pure; only an ACK store consumes.</div>';
+            + '<div class="device-window__hint">Keystrokes are appended to the script at the scrubbed cycle (just before the end when you are parked on the last cycle) and the program is re-simulated; in an Unlimited run they are injected into the running session on the next cycle. Reads are pure; only an ACK store consumes.</div>';
     }
 
     function buildButtons(body) {
@@ -609,10 +608,13 @@
             // A fixed trace cannot hold state across cycles: script a pulse.
             // Pulses replace each other and return to a released mask, so a
             // click never leaves a pad stuck down.
-            const abs = Math.max(0, absCycle());
+            const abs = scriptCycle();
+            // Cycles at or past the trace end never run, so clamp the release
+            // too or the pad would stay pressed in the trace's last state.
+            const rel = Math.max(abs, Math.min(abs + BUTTON_PULSE, traceEndAbs() - 1));
             inputEvents = inputEvents.filter((ev) => !ev.buttons);
             inputEvents.push({at: {cycle: abs}, buttons: {mask: bit}});
-            inputEvents.push({at: {cycle: abs + BUTTON_PULSE}, buttons: {mask: 0}});
+            inputEvents.push({at: {cycle: rel}, buttons: {mask: 0}});
             if (inputEvents.length > 400) inputEvents = inputEvents.slice(-400);
             if (rerunTimer) clearTimeout(rerunTimer);
             rerunTimer = setTimeout(() => {
@@ -661,9 +663,19 @@
         }
     }
 
-    function absCycle() {
+    function traceEndAbs() {
+        const endSt = cycleData && cycleData[cycleData.length - 1];
+        return (endSt && typeof endSt._cycle === 'number') ? endSt._cycle : currentCycle;
+    }
+
+    // Absolute cycle an input event should be scripted at. A rerun is capped at
+    // the same trace length, so an event stamped at the last state could never
+    // fire (typing while parked on the final cycle silently did nothing). Land
+    // it one observation window early so the program still reacts in view.
+    function scriptCycle() {
         const st = cycleData && cycleData[currentCycle];
-        return (st && typeof st._cycle === 'number') ? st._cycle : currentCycle;
+        const abs = (st && typeof st._cycle === 'number') ? st._cycle : currentCycle;
+        return Math.max(0, Math.min(abs, traceEndAbs() - INPUT_TAIL));
     }
 
     function onBodyKey(name, e, down) {
