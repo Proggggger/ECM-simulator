@@ -1,6 +1,6 @@
 // devices_sprite_buttons: move an OAM sprite with BUTTONS 0..3.
 // Button 0/1 moves the sprite left/right, 2/3 up/down, clamped to the screen.
-// Open the Buttons window and press; the poll repeats while a button is held.
+// Open the Buttons window and hold a pad (or an arrow key); the poll repeats.
 // Expected: OAM[0] = X, Y, tile 0, ATTR 8, tracking the held buttons.
 // Targets: riscv, rv32e, rv32im, rv32em, arm, x86 (single_cycle, multicycle, configurable, pipeline).
 // Devices: 0x00107000 (DISPLAY), 0x00107800 (OAM), 0x00118000 (PATTERN), 0x00104000 (BUTTONS).

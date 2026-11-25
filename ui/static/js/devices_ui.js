@@ -38,7 +38,19 @@
     let rerunQueued = false;
     let liveQueue = [];         // input waiting to be posted to the live CPU
     let liveFlushTimer = null;
-    let pendingButtonMask = null;
+    // Buttons are momentary: the pads are only pressed while held. In a live
+    // session the full mask goes to the running CPU; in a fixed trace a click
+    // scripts a short pulse instead.
+    let pendingButtonMask = null;   // live session: last full mask we asked for
+    let pendingRelease = 0;         // live bits whose release waits for a tick
+    let heldByPointer = 0;
+    let heldByKey = 0;
+    let liveReleaseTimer = null;
+    let lastButtonPressAt = 0;
+    const BUTTON_PULSE = 64;        // trace mode: pulse width in cycles
+    // Live ticks are 200 ms apart; a quicker tap would be stamped at the same
+    // cycle as its press and never seen by the program.
+    const BUTTON_MIN_HOLD_MS = 260;
     let lastProgramText = null;  // clears scripted input when the program changes
 
     function inLiveSession() {
@@ -73,6 +85,7 @@
         const header = win.querySelector('[data-drag]');
         header.addEventListener('pointerdown', (e) => startDrag(name, e));
         bodies[name].addEventListener('click', (e) => onBodyClick(name, e));
+        bodies[name].addEventListener('pointerdown', (e) => onBodyDown(name, e));
         bodies[name].addEventListener('keydown', (e) => onBodyKey(name, e, true));
         bodies[name].addEventListener('keyup', (e) => onBodyKey(name, e, false));
     });
@@ -81,6 +94,15 @@
         lastFocused = name;
         const win = wins[name];
         if (win) win.style.zIndex = String(++zTop);
+        if (name === 'buttons') focusPads();
+    }
+
+    // The Buttons window maps keys while it is the selected window, so its pad
+    // area takes focus whenever the window is raised or opened.
+    function focusPads() {
+        if (!bodies.buttons) return;
+        const pads = bodies.buttons.querySelector('[data-f="pads"]');
+        if (pads) pads.focus({preventScroll: true});
     }
 
     function clampWindow(win) {
@@ -103,6 +125,7 @@
         bringFront(name);
         clampWindow(win);
         ensureContent(name);
+        if (name === 'buttons') focusPads();
         syncLauncher();
         // First device window of a session: existing traces lack device state.
         if (cycleData && cycleData.length && !devState(cycleData[0])) {
@@ -172,9 +195,19 @@
         drag.win.style.top = Math.min(maxY, Math.max(4, e.clientY - drag.dy)) + 'px';
     });
     document.addEventListener('pointerup', () => {
+        releasePads('pointer');
         if (!drag) return;
         drag = null;
         document.body.classList.remove('device-dragging');
+    });
+    document.addEventListener('pointercancel', () => releasePads('pointer'));
+    window.addEventListener('blur', () => { releasePads('pointer'); releasePads('key'); });
+    // A key may be released after focus left the Buttons window; clearing a
+    // still-held key bit is always safe, so catch it at the document level.
+    document.addEventListener('keyup', (e) => {
+        if (!heldByKey) return;
+        const bit = buttonForKey(e.key);
+        if (bit !== undefined) releasePad(1 << bit, 'key');
     });
 
     // ── run integration ─────────────────────────────────────────────
@@ -190,6 +223,9 @@
             if (lastProgramText !== null && text !== lastProgramText) {
                 inputEvents = [];
                 pendingButtonMask = null;
+                pendingRelease = 0;
+                heldByPointer = 0;
+                heldByKey = 0;
             }
             lastProgramText = text;
         }
@@ -222,7 +258,7 @@
             });
     }
 
-    function queueEvent(payload) {
+    function queueEvent(payload, landAt) {
         if (typeof currentCycle !== 'number') return;
         if (inLiveSession()) {
             // A live trace cannot be replayed: post the input to the running
@@ -242,7 +278,10 @@
         inputEvents.push({ at: { cycle: Math.max(0, abs) }, ...payload });
         if (inputEvents.length > 400) inputEvents = inputEvents.slice(-400);
         if (rerunTimer) clearTimeout(rerunTimer);
-        rerunTimer = setTimeout(() => { rerunTimer = null; requestRerun('end'); }, 70);
+        rerunTimer = setTimeout(() => {
+            rerunTimer = null;
+            requestRerun(landAt === undefined ? 'end' : landAt);
+        }, 70);
     }
 
     function flushLiveEvents() {
@@ -269,8 +308,12 @@
     resetInputsBtn.addEventListener('click', () => {
         inputEvents = [];
         pendingButtonMask = null;
+        pendingRelease = 0;
+        heldByPointer = 0;
+        heldByKey = 0;
         if (inLiveSession()) {
             // The session already consumed past input; just release held keys.
+            if (liveReleaseTimer) { clearTimeout(liveReleaseTimer); liveReleaseTimer = null; }
             liveQueue = [];
             queueEvent({ buttons: { mask: 0 } });
             return;
@@ -289,13 +332,23 @@
         irqLog.lines = [];
         liveQueue = [];
         if (liveFlushTimer) { clearTimeout(liveFlushTimer); liveFlushTimer = null; }
+        if (liveReleaseTimer) { clearTimeout(liveReleaseTimer); liveReleaseTimer = null; }
         pendingButtonMask = null;
+        pendingRelease = 0;
+        heldByPointer = 0;
+        heldByKey = 0;
+        lastButtonPressAt = 0;
         // Events beyond the new trace can never fire; drop them so they do
         // not hold the run open (has_pending) after a shorter program. A live
-        // session has no final trace yet, so keep every queued event.
+        // session has no final trace yet, so keep every queued event. Button
+        // releases are clamped instead of dropped: a pulse whose tail falls
+        // past the end must still end with the pad released.
         if (data && data.cycles && !data.live) {
             const last = data.cycles.length - 1;
-            inputEvents = inputEvents.filter((ev) => ev.at.cycle <= last);
+            inputEvents = inputEvents
+                .filter((ev) => ev.at.cycle <= last || ev.buttons)
+                .map((ev) => (ev.at.cycle > last && ev.buttons)
+                    ? {...ev, at: {cycle: last}} : ev);
         }
     }
 
@@ -345,6 +398,7 @@
         ({ display: buildDisplay, seg7: buildSeg7, keyboard: buildKeyboard,
            buttons: buildButtons, timers: buildTimers, sound: buildSound,
            irq: buildIrq })[name](body);
+        if (name === 'buttons') focusPads();
     }
 
     function buildDisplay(body) {
@@ -402,15 +456,27 @@
     }
 
     function buildButtons(body) {
-        let html = '<div class="dev-buttons">';
-        for (let i = 0; i < 8; i++) {
-            html += '<button class="dev-button" data-button="' + i + '">B' + i + '</button>';
+        const pads = [
+            ['0', '&larr;', 'Left'], ['1', '&rarr;', 'Right'],
+            ['2', '&uarr;', 'Up'], ['3', '&darr;', 'Down'],
+            ['4', 'SPC', 'Space'], ['5', 'ENT', 'Enter'],
+            ['6', 'Z', 'Z'], ['7', 'X', 'X'],
+        ];
+        let html = '<div class="dev-buttons" data-f="pads" tabindex="0" role="group"'
+            + ' aria-label="Buttons; arrows, Space, Enter, Z, X or 1-8">';
+        for (const [i, glyph, key] of pads) {
+            html += '<button type="button" class="dev-button" data-button="' + i + '"'
+                + ' title="B' + i + ' (' + key + ')" aria-label="Button ' + i + '">'
+                + 'B' + i + '<span class="dev-button__key">' + glyph + '</span></button>';
         }
         html += '</div>'
             + '<div class="devrow"><span class="devrow__k">STATE</span><span class="devrow__v" data-f="state">0x00</span></div>'
             + '<div class="devrow"><span class="devrow__k">EDGE (W1C)</span><span class="devrow__v" data-f="edge">0x00</span></div>'
             + '<div class="devrow"><span class="devrow__k">IRQ_MASK</span><span class="devrow__v" data-f="mask">0x00</span></div>'
-            + '<div class="device-window__hint">Click a button to toggle it. The new mask is injected at the scrubbed cycle (or into the running session, for Unlimited); the edge latch records what changed.</div>';
+            + '<div class="device-window__hint">Hold a pad (or a mapped key) while this window is selected. '
+            + 'Arrows = B0-B3, Space/Enter = B4/B5, Z/X = B6/B7, digits 1-8 = B0-B7. '
+            + 'In an Unlimited run the mask is live; in a fixed trace a click scripts a ' + BUTTON_PULSE
+            + '-cycle pulse and the edge latch records the change.</div>';
         body.innerHTML = html;
     }
 
@@ -491,16 +557,142 @@
         return null;
     }
 
+    // B0-B3 are left/right/up/down in the sprite demo; the rest are free.
+    const BUTTON_ARROWS = {ArrowLeft: 0, ArrowRight: 1, ArrowUp: 2, ArrowDown: 3};
+
+    function buttonForKey(key) {
+        if (key === ' ' || key === 'Spacebar') return 4;
+        if (key === 'Enter') return 5;
+        if (key.length === 1) {
+            const ch = key.toLowerCase();
+            if (ch >= '1' && ch <= '8') return ch.charCodeAt(0) - 49;
+            if (ch === 'z') return 6;
+            if (ch === 'x') return 7;
+        }
+        return BUTTON_ARROWS[key];
+    }
+
+    function snapshotButtonMask() {
+        const st = cycleData && cycleData.length
+            ? devState(cycleData[Math.min(currentCycle, cycleData.length - 1)]) : null;
+        return (st && st.buttons ? st.buttons.state : 0) & 0xFF;
+    }
+
+    function heldButtonMask() {
+        return (heldByPointer | heldByKey) & 0xFF;
+    }
+
+    function effectiveButtonMask(snap) {
+        if (inLiveSession() && pendingButtonMask != null) return pendingButtonMask & 0xFF;
+        return ((snap | 0) | heldButtonMask()) & 0xFF;
+    }
+
+    function paintPads() {
+        const body = bodies.buttons;
+        if (!body) return;
+        const mask = effectiveButtonMask(snapshotButtonMask());
+        body.querySelectorAll('[data-button]').forEach((el) => {
+            el.classList.toggle('on', !!(mask & (1 << Number(el.dataset.button))));
+        });
+        setField('buttons', 'state', hex(mask, 2));
+    }
+
+    function pressPad(bit, source) {
+        if (source === 'pointer') heldByPointer |= bit; else heldByKey |= bit;
+        if (inLiveSession()) {
+            const base = pendingButtonMask != null ? pendingButtonMask : snapshotButtonMask();
+            pendingRelease &= ~bit;
+            pendingButtonMask = (base | bit) & 0xFF;
+            lastButtonPressAt = Date.now();
+            queueEvent({ buttons: { mask: pendingButtonMask } });
+        } else {
+            // A fixed trace cannot hold state across cycles: script a pulse.
+            // Pulses replace each other and return to a released mask, so a
+            // click never leaves a pad stuck down.
+            const abs = Math.max(0, absCycle());
+            inputEvents = inputEvents.filter((ev) => !ev.buttons);
+            inputEvents.push({at: {cycle: abs}, buttons: {mask: bit}});
+            inputEvents.push({at: {cycle: abs + BUTTON_PULSE}, buttons: {mask: 0}});
+            if (inputEvents.length > 400) inputEvents = inputEvents.slice(-400);
+            if (rerunTimer) clearTimeout(rerunTimer);
+            rerunTimer = setTimeout(() => {
+                rerunTimer = null;
+                requestRerun(abs + Math.floor(BUTTON_PULSE / 2));
+            }, 70);
+        }
+        paintPads();
+    }
+
+    function releasePad(bit, source) {
+        const before = heldButtonMask();
+        if (!(before & bit)) return;
+        if (source === 'pointer') heldByPointer &= ~bit; else heldByKey &= ~bit;
+        if (heldButtonMask() & bit) return;        // the other source still holds
+        if (inLiveSession()) {
+            // Keep the pad lit until the release is actually posted, so the
+            // display matches what the CPU still sees.
+            if (pendingButtonMask == null) pendingButtonMask = snapshotButtonMask();
+            pendingRelease |= bit;
+            scheduleLiveRelease();
+        }
+        paintPads();
+    }
+
+    // Send the release on a later tick so a quick tap still lasts one cycle
+    // batch; bits pressed again in the meantime drop out of the release.
+    function scheduleLiveRelease() {
+        if (liveReleaseTimer) clearTimeout(liveReleaseTimer);
+        const wait = Math.max(0, lastButtonPressAt + BUTTON_MIN_HOLD_MS - Date.now());
+        liveReleaseTimer = setTimeout(() => {
+            liveReleaseTimer = null;
+            if (!inLiveSession()) { pendingRelease = 0; return; }
+            const base = pendingButtonMask == null ? 0 : pendingButtonMask;
+            pendingButtonMask = (base & ~pendingRelease) & 0xFF;
+            pendingRelease = 0;
+            queueEvent({ buttons: { mask: pendingButtonMask } });
+            paintPads();
+        }, wait);
+    }
+
+    function releasePads(source) {
+        const bits = source === 'pointer' ? heldByPointer : heldByKey;
+        for (let i = 0; i < 8; i++) {
+            if (bits & (1 << i)) releasePad(1 << i, source);
+        }
+    }
+
+    function absCycle() {
+        const st = cycleData && cycleData[currentCycle];
+        return (st && typeof st._cycle === 'number') ? st._cycle : currentCycle;
+    }
+
     function onBodyKey(name, e, down) {
-        if (name !== 'keyboard') return;
-        if (!e.target.closest('[data-f="capture"]')) return;
         if (e.key === 'Escape') return;          // let Escape close windows
-        e.stopPropagation();                     // never trigger page shortcuts
-        const code = mapKey(e.key);
-        if (code == null) return;
-        e.preventDefault();
+        if (name === 'keyboard') {
+            if (!e.target.closest('[data-f="capture"]')) return;
+            e.stopPropagation();                 // never trigger page shortcuts
+            const code = mapKey(e.key);
+            if (code == null) return;
+            e.preventDefault();
+            if (down && e.repeat) return;
+            queueEvent({ keyboard: { key: code, down: down } });
+            return;
+        }
+        if (name !== 'buttons') return;
+        const bit = buttonForKey(e.key);
+        if (bit === undefined) return;
+        e.preventDefault();                      // no page scroll / pad activation
+        e.stopPropagation();
         if (down && e.repeat) return;
-        queueEvent({ keyboard: { key: code, down: down } });
+        if (down) pressPad(1 << bit, 'key'); else releasePad(1 << bit, 'key');
+    }
+
+    function onBodyDown(name, e) {
+        if (name !== 'buttons') return;
+        const pad = e.target.closest('[data-button]');
+        if (!pad || e.button !== 0) return;
+        e.preventDefault();                      // keep focus on the pad area
+        pressPad(1 << Number(pad.dataset.button), 'pointer');
     }
 
     function onBodyClick(name, e) {
@@ -508,17 +700,6 @@
         if (rerunBtn) { requestRerun(); return; }
         if (name === 'keyboard' && e.target.closest('[data-f="capture"]')) {
             e.target.closest('[data-f="capture"]').focus();
-            return;
-        }
-        const btn = e.target.closest('[data-button]');
-        if (name === 'buttons' && btn) {
-            const state = cycleData && cycleData.length
-                ? devState(cycleData[Math.min(currentCycle, cycleData.length - 1)]) : null;
-            const snap = state && state.buttons ? state.buttons.state : 0;
-            const base = pendingButtonMask != null ? pendingButtonMask : snap;
-            pendingButtonMask = (base ^ (1 << Number(btn.dataset.button))) & 0xFF;
-            btn.classList.toggle('on', !!(pendingButtonMask & (1 << Number(btn.dataset.button))));
-            queueEvent({ buttons: { mask: pendingButtonMask } });
         }
     }
 
@@ -764,14 +945,15 @@
     function renderButtons(b) {
         const body = bodies.buttons;
         if (!b || !body) return;
+        const mask = effectiveButtonMask(b.state);
         body.querySelectorAll('[data-button]').forEach((el) => {
-            el.classList.toggle('on', !!(b.state & (1 << Number(el.dataset.button))));
+            el.classList.toggle('on', !!(mask & (1 << Number(el.dataset.button))));
         });
-        setField('buttons', 'state', hex(b.state, 2));
+        setField('buttons', 'state', hex(mask, 2));
         setField('buttons', 'edge', hex(b.edge, 2), b.edge ? 'is-warn' : '');
         setField('buttons', 'mask', hex(b.irq_mask, 2),
                  b.irq_mask && (b.edge & b.irq_mask) ? 'is-hot' : '');
-        badge('buttons', '0x' + (b.state & 0xFF).toString(16).padStart(2, '0')
+        badge('buttons', '0x' + (mask & 0xFF).toString(16).padStart(2, '0')
             .toUpperCase() + (b.edge ? ' edge' : ''));
     }
 

@@ -473,6 +473,21 @@ def test_keyboard_demo_pc_trigger_is_model_independent():
         assert r.device_summary["input_events"] == 1
 
 
+def test_keyboard_demo_rearms_for_each_key():
+    """The echo demo loops back to ``wait``: a second key must overwrite SEG7."""
+    asm = open(os.path.join(PROGRAMS, "riscv/devices/keyboard_echo.asm")).read()
+    spec = {"script": [
+        {"at": {"cycle": 5}, "keyboard": {"key": 0x41, "down": True}},
+        {"at": {"cycle": 200}, "keyboard": {"key": 0x5B, "down": True}},
+    ]}
+    r = simulate(preset="riscv/single_cycle", asm=asm, cycles=600,
+                 devices=spec, until_stable=True)
+    dev = r.cycles[-1]["dmem"]["devices"]
+    assert dev["seg7"]["digits"][1] == 0xB and dev["seg7"]["digits"][2] == 0x5
+    assert dev["keyboard"]["fifo"] == []
+    assert r.device_summary["input_events"] == 2
+
+
 def test_buttons_demo_tracks_held_mask():
     asm = open(os.path.join(PROGRAMS, "riscv/devices/buttons_seg7.asm")).read()
     spec = {"script": [{"at": {"pc": 8}, "buttons": {"mask": 5}}]}
@@ -603,6 +618,22 @@ def test_c_keyboard_demo_echoes_nibbles(isa):
     dev = r.cycles[-1]["dmem"]["devices"]
     assert dev["seg7"]["digits"][1] == 0xA and dev["seg7"]["digits"][2] == 5
     assert dev["keyboard"]["fifo"] == []
+
+
+@pytest.mark.parametrize("isa", ALL_ISAS)
+def test_c_keyboard_demo_echoes_every_key(isa):
+    src = open(os.path.join(C_DEMOS, "devices_keyboard_echo.c")).read()
+    spec = {"enabled": True,
+            "script": [{"at": {"cycle": 5},
+                        "keyboard": {"key": 0x41, "down": True}},
+                       {"at": {"cycle": 800},
+                        "keyboard": {"key": 0x5B, "down": True}}]}
+    r = compile_and_simulate(isa, "single_cycle", src, cycles=2000,
+                             devices=spec, until_stable=True)
+    dev = r.cycles[-1]["dmem"]["devices"]
+    assert dev["seg7"]["digits"][1] == 0xB and dev["seg7"]["digits"][2] == 0x5
+    assert dev["keyboard"]["fifo"] == []
+    assert r.device_summary["input_events"] == 2
 
 
 @pytest.mark.parametrize("isa", ALL_ISAS)

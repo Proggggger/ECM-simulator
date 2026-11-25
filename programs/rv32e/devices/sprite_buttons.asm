@@ -2,7 +2,8 @@
 ; Profile: RV32E - 16 registers (x0-x15); this demo stays within them.
 ; Draws an 8x8 solid tile as OAM sprite 0 and moves it with BUTTONS 0..3
 ; (0 left, 1 right, 2 up, 3 down). Holding a button repeats the move once per
-; poll; the delay loop keeps it controllable. Open the Buttons window to press.
+; poll; the delay loop keeps it controllable. Open the Buttons window and hold
+; a pad (or the matching arrow key) to steer.
 ; Best viewed with: Unlimited (live window) or a 2,000-cycle explicit run
 ; Expected: OAM[0] = X, Y, tile 0, ATTR 8; X follows buttons 0/1 in 0..120,
 ;           Y follows buttons 2/3 in 0..88

@@ -243,7 +243,7 @@ declared finished after 64 quiet cycles.
 |---|---|
 | `programs/riscv/devices/seg7_counter.asm` | count 0–15 on the SEG7 indicator |
 | `programs/riscv/devices/buttons_seg7.asm` | mirror the held button mask onto SEG7 |
-| `programs/riscv/devices/keyboard_echo.asm` | PEEK/ACK and nibble echo of a key |
+| `programs/riscv/devices/keyboard_echo.asm` | PEEK/ACK nibble echo, re-armed after every key |
 | `programs/riscv/devices/timer_irq.asm` | periodic TIMER0 interrupt, six handler entries, `RET` |
 | `programs/riscv/devices/display_bands.asm` | palette + framebuffer colour bands |
 | `programs/riscv/devices/display_sprites.asm` | pattern tiles, OAM sprites, flip-X |
@@ -257,7 +257,7 @@ declared finished after 64 quiet cycles.
 | `programs/x86/devices/seg7_counter.asm` | same counter on IA-32 |
 | `programs/c/devices_seg7_counter.c` | Core-C: count 0–15 through `poke()` |
 | `programs/c/devices_buttons_seg7.c` | Core-C: held button mask -> SEG7 |
-| `programs/c/devices_keyboard_echo.c` | Core-C: `peek()`/ACK a key, echo both nibbles |
+| `programs/c/devices_keyboard_echo.c` | Core-C: `peek()`/ACK loop, echo both nibbles per key |
 | `programs/c/devices_display_bands.c` | Core-C: palette + colour bands (needs ~3k cycles on ARM/x86) |
 | `programs/c/devices_infinite_bands.c` | Core-C: bands recoloured forever (drifts colours; never settles) |
 | `programs/c/devices_sprite_buttons.c` | Core-C: `peek()` BUTTONS, move/clamp an OAM sprite |
@@ -287,7 +287,13 @@ focused one. Windows raise on focus; the launcher closes on an outside click.
   input script at the scrubbed cycle and the run is re-simulated (debounced);
   in an Unlimited (live) run they are injected into the running session for
   the next cycle instead, without restarting it.
-- **Buttons**: click a button to toggle it into the held mask.
+- **Buttons**: pads are momentary — held only while the mouse button (or a
+  mapped key) is down. With the window selected, arrows drive B0–B3
+  (left/right/up/down), Space/Enter drive B4/B5, Z/X drive B6/B7, and digits
+  1–8 drive B0–B7. In an Unlimited run the mask is live (a tap is held for one
+  tick so the program sees it); in a fixed trace a click scripts a 64-cycle
+  pulse at the scrubbed cycle and the player lands inside it. Hold several pads
+  at once in an Unlimited run.
 - **SEG7** renders the eight digits as seven-segment SVGs.
 - **Timers** show count/compare/prescaler with RUN / PER / IRQ / MATCH chips.
 - **Sound** shows the mixer; press Play to hear it (audio is synthesized only
@@ -296,10 +302,10 @@ focused one. Windows raise on focus; the launcher closes on an outside click.
   vectors, and a log of takes.
 
 After a plain Run the scrubber starts at cycle 0, so Next/Prev step through the
-trace normally with device windows open. Injecting input (a keystroke, a button
-press) re-runs the program and lands on the final cycle so the result is
-visible; scrub back from there. Scripted input is cleared automatically when you
-edit the program text.
+trace normally with device windows open. Injecting input re-runs the program:
+a keystroke lands on the final cycle, a button click lands inside its pulse, so
+the result is visible; scrub back from there. Scripted input is cleared
+automatically when you edit the program text.
 
 ## Snapshot shape
 

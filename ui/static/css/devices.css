@@ -228,7 +228,13 @@ body.device-dragging .device-window__header { cursor: grabbing; }
 
 /* Buttons window */
 .dev-buttons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 6px 0 10px; }
+.dev-buttons:focus { outline: none; }
+.dev-buttons:focus-visible { outline: 1px solid var(--teal); outline-offset: 3px; }
 .dev-button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
     padding: 12px 4px;
     border: 1px solid var(--border-light);
     border-radius: var(--radius);
@@ -237,10 +243,13 @@ body.device-dragging .device-window__header { cursor: grabbing; }
     font-family: var(--font-mono);
     font-size: 0.62rem;
     cursor: pointer;
+    user-select: none;
     transition: background var(--transition), border-color var(--transition), color var(--transition);
 }
+.dev-button__key { font-size: 0.55rem; opacity: 0.72; letter-spacing: 0.04em; }
 .dev-button:hover { background: var(--bg-hover); }
 .dev-button.on { background: var(--teal-dim); border-color: var(--teal); color: var(--teal); }
+.dev-button.on .dev-button__key { opacity: 1; }
 
 /* Timer window */
 .dev-timer {
