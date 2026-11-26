@@ -88,6 +88,7 @@ harmless.
 | `0x0010_7000` | DISPLAY | control, palette, OAM |
 | `0x0011_0000` | FRAMEBUFFER 0 | 3072 words, 4 pixels each |
 | `0x0011_4000` | FRAMEBUFFER 1 | second buffer (select with DISPLAY CTRL) |
+| `0x0011_7000` | TEXT BUFFER | 192 words, 16×12 cells of 8×8 pixels |
 | `0x0011_8000` | PATTERN MEMORY | 2048 words = 256 tiles × 8 rows |
 
 Rules:
@@ -173,18 +174,29 @@ satisfies autoplay policy). Frequency ≈ `1e6 / PERIOD` Hz.
 
 | Offset | Register | Access | Meaning |
 |---|---|---|---|
-| `0x00` | `CTRL` | RW | bit 0 enable, bit 1 select FB1, bit 2 vblank IRQ |
+| `0x00` | `CTRL` | RW | bit 0 enable, bit 1 select FB1, bit 2 vblank IRQ, bit 3 text layer |
 | `0x04` | `STATUS` | RO | bit 0 vblank |
 | `0x08` | `FRAME` | RO | frame counter |
 | `0x0C` | `SCROLL_X` | RW | present scroll offset |
 | `0x10` | `SCROLL_Y` | RW | |
 | `0x14` | `FRAME_CYCLES` | RW | cycles per frame (default 1000) |
+| `0x18` | `TEXT_CURSOR` | RW | `row << 8 \| col`, row 0–11, col 0–15 |
+| `0x20` | `TEXT_OUT` | RW | write: cell at cursor, then auto-advance; read: cell at cursor |
 | `0x100..0x4FF` | `PALETTE[0..255]` | RW | `0x00RRGGBB`, palette index 0 is transparent *for sprites* |
 | `0x800..0x9FF` | `OAM[0..31]` | RW | 4 words per sprite: `X, Y, TILE, ATTR` |
 
 Framebuffer: 128×96 pixels, 8 bits per pixel, 4 pixels packed per word
 (low byte = leftmost). `FRAMEBUFFER 0/1` at `0x0011_0000` / `0x0011_4000`,
 3072 words each. Vblank pulses for one cycle every `FRAME_CYCLES`.
+
+Text layer (`CTRL` bit 3): 16×12 cells of 8×8 pixels cover the framebuffer
+exactly. A cell word is `char | fg << 8 | bg << 12`; `char` is the low byte,
+`fg`/`bg` are palette indices, and `bg` 0 lets the framebuffer show through.
+The glyph font lives in the UI (the model stores only cell words), and the
+cursor is drawn as an underscore under `TEXT_CURSOR`. Cells can be written
+through `TEXT_OUT` (one cell per store, auto-advancing with row wrap) or
+directly through the 192-word `TEXT BUFFER` at `0x0011_7000`
+(word *i* = row *i*÷16, column *i*%16).
 
 Sprites (composited in the UI, no hardware blitter): 8×8 pixels, 4 bits per
 pixel, tile `TILE` uses pattern words `TILE*8 … TILE*8+7` at `0x0011_8000`;
@@ -244,17 +256,20 @@ declared finished after 64 quiet cycles.
 | `programs/riscv/devices/seg7_counter.asm` | count 0–15 on the SEG7 indicator |
 | `programs/riscv/devices/buttons_seg7.asm` | mirror the held button mask onto SEG7 |
 | `programs/riscv/devices/keyboard_echo.asm` | PEEK/ACK nibble echo, re-armed after every key |
+| `programs/riscv/devices/keyboard_text.asm` | PEEK/ACK echo of each key as a character on the text layer |
 | `programs/riscv/devices/timer_irq.asm` | periodic TIMER0 interrupt, six handler entries, `RET` |
 | `programs/riscv/devices/display_bands.asm` | palette + framebuffer colour bands |
 | `programs/riscv/devices/display_sprites.asm` | pattern tiles, OAM sprites, flip-X |
 | `programs/riscv/devices/sound_chord.asm` | three gated channels (C5/E5/G5) |
 | `programs/riscv/devices/infinite_bands.asm` | eight bands recoloured from an xorshift PRNG forever |
 | `programs/riscv/devices/sprite_buttons.asm` | OAM sprite driven by BUTTONS 0–3 (left/right/up/down) |
-| `programs/rv32e/devices/*.asm` | the same nine demos on the 16-register RV32E profile |
-| `programs/rv32im/devices/*.asm` | the same nine demos on RV32IM |
-| `programs/rv32em/devices/*.asm` | the same nine demos on RV32EM |
+| `programs/rv32e/devices/*.asm` | the same ten demos on the 16-register RV32E profile |
+| `programs/rv32im/devices/*.asm` | the same ten demos on RV32IM |
+| `programs/rv32em/devices/*.asm` | the same ten demos on RV32EM |
 | `programs/arm/devices/seg7_counter.asm` | same counter on AArch64 |
+| `programs/arm/devices/keyboard_text.asm` | AArch64 keyboard echo on the text layer |
 | `programs/x86/devices/seg7_counter.asm` | same counter on IA-32 |
+| `programs/x86/devices/keyboard_text.asm` | IA-32 keyboard echo on the text layer |
 | `programs/c/devices_seg7_counter.c` | Core-C: count 0–15 through `poke()` |
 | `programs/c/devices_buttons_seg7.c` | Core-C: held button mask -> SEG7 |
 | `programs/c/devices_keyboard_echo.c` | Core-C: `peek()`/ACK loop, echo both nibbles per key |
@@ -282,7 +297,9 @@ native resize (bottom-right corner), a close button, and Escape to close the
 focused one. Windows raise on focus; the launcher closes on an outside click.
 
 - **Display** paints the framebuffer + sprites for the scrubbed cycle and shows
-  a palette strip.
+  a palette strip. When `CTRL` bit 3 is set it draws the 16×12 text layer over
+  the framebuffer (glyphs come from the client's monospace font) and marks the
+  cursor cell.
 - **Keyboard**: click the capture area, then type. Keys are appended to the
   input script at the scrubbed cycle and the run is re-simulated (debounced);
   in an Unlimited (live) run they are injected into the running session for
@@ -315,10 +332,11 @@ Per cycle, `dmem.devices` contains `irq`, `timer0`, `timer1`, `keyboard`,
 bulk state is delta-encoded to keep responses bounded:
 
 - `framebuffers[buf].dirty` — `[[word, value], …]` written this cycle
-- `palette_updates`, `pattern_updates` — `[[index, value], …]`
+- `palette_updates`, `pattern_updates`, `text_updates` — `[[index, value], …]`
 - `oam` — all 32 words (small, and sprites need it every cycle)
-- `frame_hash` — incremental content hash over framebuffers, palette, OAM, and
-  patterns
+- `text_mode` / `cursor` — `CTRL` bit 3 and `row << 8 | col`
+- `frame_hash` — incremental content hash over framebuffers, palette, OAM,
+  patterns, and text cells
 
 The UI replays the deltas from cycle 0, so any scrub position reconstructs the
 exact frame with bounded data per cycle.

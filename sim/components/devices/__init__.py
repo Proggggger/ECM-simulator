@@ -9,7 +9,8 @@ Public surface::
 from .base import (
     MMIO_BASE, MMIO_END, IRQ_BASE, TIMER0_BASE, TIMER1_BASE, KEYBOARD_BASE,
     BUTTONS_BASE, SEG7_BASE, SOUND_BASE, DISPLAY_BASE, FB0_BASE, FB1_BASE,
-    PATTERN_BASE, FB_WORDS, PALETTE_WORDS, OAM_WORDS, PATTERN_WORDS,
+    TEXT_BASE, PATTERN_BASE, FB_WORDS, PALETTE_WORDS, OAM_WORDS,
+    PATTERN_WORDS, TEXT_COLS, TEXT_ROWS, TEXT_CELLS,
 )
 from .bank import DeviceBank
 from .bus import DeviceBus, MultiPortDeviceBus
@@ -22,8 +23,9 @@ from .wiring import INTERRUPT_MODELS, supports_interrupts, wire_interrupts
 __all__ = [
     "MMIO_BASE", "MMIO_END", "IRQ_BASE", "TIMER0_BASE", "TIMER1_BASE",
     "KEYBOARD_BASE", "BUTTONS_BASE", "SEG7_BASE", "SOUND_BASE", "DISPLAY_BASE",
-    "FB0_BASE", "FB1_BASE", "PATTERN_BASE", "FB_WORDS", "PALETTE_WORDS",
-    "OAM_WORDS", "PATTERN_WORDS",
+    "FB0_BASE", "FB1_BASE", "TEXT_BASE", "PATTERN_BASE", "FB_WORDS",
+    "PALETTE_WORDS", "OAM_WORDS", "PATTERN_WORDS",
+    "TEXT_COLS", "TEXT_ROWS", "TEXT_CELLS",
     "DeviceBank", "DeviceBus", "MultiPortDeviceBus", "Display",
     "IrqController", "SRC_NAMES", "Buttons", "Keyboard", "Seg7", "Sound",
     "Timer", "INTERRUPT_MODELS", "supports_interrupts", "wire_interrupts",

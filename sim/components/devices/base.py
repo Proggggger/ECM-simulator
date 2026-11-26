@@ -9,8 +9,8 @@ Layout (see ``DEVICES_DESIGN.md``)::
 
     0x0010_0000  IRQ controller         0x0011_0000  FRAMEBUFFER 0
     0x0010_1000  TIMER0                 0x0011_4000  FRAMEBUFFER 1
-    0x0010_2000  TIMER1                 0x0011_8000  SPRITE PATTERNS
-    0x0010_3000  KEYBOARD
+    0x0010_2000  TIMER1                 0x0011_7000  TEXT BUFFER
+    0x0010_3000  KEYBOARD               0x0011_8000  SPRITE PATTERNS
     0x0010_4000  BUTTONS
     0x0010_5000  SEG7
     0x0010_6000  SOUND
@@ -35,6 +35,7 @@ DISPLAY_BASE = 0x0010_7000
 
 FB0_BASE = 0x0011_0000
 FB1_BASE = 0x0011_4000
+TEXT_BASE = 0x0011_7000
 PATTERN_BASE = 0x0011_8000
 
 FB_WORDS = 3072      # 128 x 96 pixels, 4 pixels per word
@@ -42,6 +43,12 @@ FB_PIXELS = 128 * 96
 PATTERN_WORDS = 2048  # 256 tiles x 32 bytes
 PALETTE_WORDS = 256
 OAM_WORDS = 32
+
+# Text layer: 16 x 12 cells of 8 x 8 pixels exactly covers the framebuffer.
+# A cell is char | fg << 8 | bg << 12; bg 0 lets the framebuffer show through.
+TEXT_COLS = 16
+TEXT_ROWS = 12
+TEXT_CELLS = TEXT_COLS * TEXT_ROWS
 
 _M64 = 0xFFFF_FFFF_FFFF_FFFF
 

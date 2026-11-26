@@ -20,6 +20,9 @@
                           'DISPLAY', 'SOUND'];
     const FB_WORDS = 128 * 96 / 4;
     const PATTERN_WORDS = 2048;
+    const TEXT_COLS = 16;
+    const TEXT_ROWS = 12;
+    const TEXT_CELLS = TEXT_COLS * TEXT_ROWS;
 
     const launcher = document.getElementById('device-launcher');
     const btnDevices = document.getElementById('btn-devices');
@@ -64,6 +67,7 @@
         fb: [new Uint32Array(FB_WORDS), new Uint32Array(FB_WORDS)],
         pal: new Uint32Array(256),
         pat: new Uint32Array(PATTERN_WORDS),
+        text: new Uint32Array(TEXT_CELLS),
     };
     const irqLog = { applied: -1, takes: null, lines: [] };
 
@@ -326,6 +330,7 @@
         frame.fb[1].fill(0);
         frame.pal.fill(0);
         frame.pat.fill(0);
+        frame.text.fill(0);
         irqLog.applied = -1;
         irqLog.takes = null;
         irqLog.lines = [];
@@ -361,6 +366,7 @@
             frame.fb[1].fill(0);
             frame.pal.fill(0);
             frame.pat.fill(0);
+            frame.text.fill(0);
         }
         irqLog.applied = irqLog.applied >= dropped ? irqLog.applied - dropped : -1;
         if (irqLog.applied < 0) {
@@ -405,12 +411,14 @@
             '<canvas class="dev-display-canvas" width="128" height="96"></canvas>'
             + '<div class="devrow"><span class="devrow__k">Frame</span><span class="devrow__v" data-f="frame">0</span></div>'
             + '<div class="devrow"><span class="devrow__k">Framebuffer</span><span class="devrow__v" data-f="fb">0</span></div>'
+            + '<div class="devrow"><span class="devrow__k">Mode</span><span class="devrow__v" data-f="mode">GRAPHICS</span></div>'
+            + '<div class="devrow"><span class="devrow__k">Text cursor</span><span class="devrow__v" data-f="cursor">0, 0</span></div>'
             + '<div class="devrow"><span class="devrow__k">Scroll</span><span class="devrow__v" data-f="scroll">0, 0</span></div>'
             + '<div class="devrow"><span class="devrow__k">Sprites</span><span class="devrow__v" data-f="sprites">0</span></div>'
             + '<div class="devrow"><span class="devrow__k">Vblank</span><span class="devrow__v" data-f="vblank">0</span></div>'
             + '<div class="section-title">Palette 0-15</div>'
             + '<div class="dev-palette" data-f="palette"></div>'
-            + '<div class="device-window__hint">FB0 at 0x0011_0000, 128x96, 8 bpp (32 words per row, 4 pixels per word). OAM + pattern sprites are composited here, client-side.</div>';
+            + '<div class="device-window__hint">FB0 at 0x0011_0000, 128x96, 8 bpp. CTRL bit 3 shows the 16x12 text layer (buffer at 0x0011_7000, cell = char | fg &lt;&lt; 8 | bg &lt;&lt; 12). OAM + pattern sprites are composited here, client-side.</div>';
         const strip = body.querySelector('[data-f="palette"]');
         for (let i = 0; i < 16; i++) strip.appendChild(document.createElement('span'));
 
@@ -753,6 +761,7 @@
         });
         if (base.palette) frame.pal.set(base.palette);
         if (base.patterns) frame.pat.set(base.patterns);
+        if (base.text) frame.text.set(base.text);
     }
 
     // When the live window has slid past the deltas that built the current
@@ -780,6 +789,7 @@
             frame.fb[1].fill(0);
             frame.pal.fill(0);
             frame.pat.fill(0);
+            frame.text.fill(0);
             start = 0;
         }
         if (start === 0) {
@@ -802,6 +812,9 @@
             (disp.pattern_updates || []).forEach(([i, v]) => {
                 if (i >= 0 && i < PATTERN_WORDS) frame.pat[i] = v >>> 0;
             });
+            (disp.text_updates || []).forEach(([i, v]) => {
+                if (i >= 0 && i < TEXT_CELLS) frame.text[i] = v >>> 0;
+            });
             (disp.framebuffers || []).forEach((fbState, buf) => {
                 if (!fbState || buf > 1) return;
                 (fbState.dirty || []).forEach(([w, v]) => {
@@ -810,6 +823,45 @@
             });
         }
         frame.applied = idx;
+    }
+
+    function cssColor(word) {
+        const c = word >>> 0;
+        return 'rgb(' + ((c >>> 16) & 0xFF) + ',' + ((c >>> 8) & 0xFF)
+            + ',' + (c & 0xFF) + ')';
+    }
+
+    // Text layer: 8x8 cells drawn over the framebuffer once CTRL bit 3 is set.
+    // The glyph font is the client's; the model only stores cell words.
+    function paintText(ctx, disp) {
+        ctx.save();
+        ctx.font = '8px monospace';
+        ctx.textBaseline = 'top';
+        ctx.textAlign = 'left';
+        for (let i = 0; i < TEXT_CELLS; i++) {
+            const cell = frame.text[i] >>> 0;
+            const ch = cell & 0xFF;
+            const fg = (cell >>> 8) & 0xF;
+            const bg = (cell >>> 12) & 0xF;
+            const x = (i % TEXT_COLS) * 8;
+            const y = Math.floor(i / TEXT_COLS) * 8;
+            if (bg) {
+                ctx.fillStyle = cssColor(frame.pal[bg]);
+                ctx.fillRect(x, y, 8, 8);
+            }
+            if (ch && fg) {
+                ctx.fillStyle = cssColor(frame.pal[fg]);
+                ctx.fillText(String.fromCharCode(ch), x, y);
+            }
+        }
+        const cursor = disp.cursor >>> 0;
+        const crow = ((cursor >>> 8) & 0xFF) % TEXT_ROWS;
+        const ccol = cursor & 0xF;
+        const curCell = frame.text[crow * TEXT_COLS + ccol] >>> 0;
+        const curFg = (curCell >>> 8) & 0xF;
+        ctx.fillStyle = cssColor(frame.pal[curFg || 1]);
+        ctx.fillRect(ccol * 8, crow * 8 + 7, 8, 1);
+        ctx.restore();
     }
 
     function paintDisplay(body, disp) {
@@ -873,6 +925,7 @@
             }
         }
         ctx.putImageData(img, 0, 0);
+        if (disp.text_mode) paintText(ctx, disp);
 
         const strip = body.querySelector('[data-f="palette"]');
         if (strip) {
@@ -892,11 +945,17 @@
         const sprites = paintDisplay(body, disp) || 0;
         setField('display', 'frame', String(disp.frame));
         setField('display', 'fb', disp.fb_sel ? 'FB1' : 'FB0');
+        const cur = disp.cursor >>> 0;
+        setField('display', 'mode', disp.text_mode ? 'TEXT' : 'GRAPHICS',
+                 disp.text_mode ? 'is-hot' : '');
+        setField('display', 'cursor',
+                 (((cur >>> 8) & 0xFF) % TEXT_ROWS) + ', ' + (cur & 0xF));
         setField('display', 'scroll', (disp.scroll_x >>> 0) + ', ' + (disp.scroll_y >>> 0));
         setField('display', 'sprites', String(sprites));
         setField('display', 'vblank', String(disp.vblank), disp.vblank ? 'is-hot' : '');
         badge('display', 'frame ' + disp.frame + ' \u00b7 ' + (disp.fb_sel ? 'FB1' : 'FB0')
-            + ' \u00b7 ' + sprites + ' sprite' + (sprites === 1 ? '' : 's'));
+            + (disp.text_mode ? ' \u00b7 text' : '') + ' \u00b7 ' + sprites
+            + ' sprite' + (sprites === 1 ? '' : 's'));
     }
 
     // -- SEG7 -------------------------------------------------------

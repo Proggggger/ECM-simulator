@@ -228,6 +228,9 @@ SW   t1, 0(t0)
 SW   t1, 4(t0)
 LUI  t2, 0x00107
 SW   t1, 256(t2)
+LUI  t3, 0x00117
+ADDI t4, x0, 0x41
+SW   t4, 0(t3)
 loop:
 BEQ  x0, x0, loop
 """
@@ -240,11 +243,13 @@ BEQ  x0, x0, loop
         disp = self._tick_stream(sid, 20).get_json()["cycles"][-1]["dmem"]["devices"]["display"]
         self.assertEqual(sorted(w for w, v in disp["framebuffers"][0]["dirty"]), [0, 1])
         self.assertEqual(disp["palette_updates"], [[0, 0x11]])
+        self.assertEqual(disp["text_updates"], [[0, 0x41]])
 
         # The next chunk writes nothing; its snapshot must start clean.
         disp = self._tick_stream(sid, 20).get_json()["cycles"][-1]["dmem"]["devices"]["display"]
         self.assertEqual(disp["framebuffers"][0]["dirty"], [])
         self.assertEqual(disp["palette_updates"], [])
+        self.assertEqual(disp["text_updates"], [])
 
     def test_stream_reports_inputs_applied_during_the_chunk(self):
         sid = self._start(devices={"enabled": True})["session"]

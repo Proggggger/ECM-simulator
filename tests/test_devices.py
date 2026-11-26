@@ -150,6 +150,26 @@ def test_display_dirty_deltas_and_incremental_hash():
     assert d.read_fb(0, 0) == 0x01010101  # content persists
 
 
+def test_display_text_cursor_wraps_and_buffer_is_decoded():
+    d = Display()
+    d.write_word(0x00, 0x9)               # CTRL: enable | text
+    assert d.snapshot()["text_mode"] is True
+    d.write_word(0x18, (1 << 8) | 15)     # row 1, last column
+    d.write_word(0x20, 0x0200 | ord('A'))  # fg 2
+    assert d.text[31] == 0x0241
+    assert d.read_word(0x18) == (2 << 8)   # wraps to row 2 column 0
+    assert d.snapshot()["text_updates"] == [[31, 0x0241]]
+    d.begin_cycle()
+    assert d.snapshot()["text_updates"] == []
+    assert d.read_text(31) == 0x0241       # content persists
+
+    bank = DeviceBank()
+    bank.write(0x0011_7000, 0x0142)        # TEXT BUFFER word 0
+    assert bank.read(0x0011_7000) == 0x0142
+    assert bank.display.text[0] == 0x0142
+    assert bank.display.baseline()["text"][0] == 0x0142
+
+
 def test_display_vblank_pulses_once_per_frame():
     d = Display(frame_cycles=2)
     d.write_word(0x00, 1)                 # CTRL: enable
@@ -525,6 +545,36 @@ def test_arm_and_x86_seg7_demos():
         assert all(v == 0 for v in r.memory)
 
 
+def test_keyboard_text_demo_parity_all_models():
+    spec = DEMO_INPUT["keyboard_text"]
+    base = None
+    for model in MODELS:
+        r = _run_demo("riscv/devices/keyboard_text.asm", model,
+                      devices=spec, cycles=600)
+        sig = _device_sig(r)
+        if base is None:
+            base = sig
+        assert sig == base, f"{model} diverged from single_cycle"
+    assert r.cycles[-1]["dmem"]["devices"]["display"]["cursor"] == 1
+
+
+def test_keyboard_text_demo_echoes_on_every_isa():
+    """Each ISA assembles a keyboard echo that types into the text layer."""
+    spec = {"script": [{"at": {"pc": 8},
+                        "keyboard": {"key": 0x41, "down": True}}]}
+    for isa in ("riscv", "rv32e", "rv32im", "rv32em", "arm", "x86"):
+        r = _run_demo(f"{isa}/devices/keyboard_text.asm", "single_cycle",
+                      devices=spec, cycles=600)
+        dev = r.cycles[-1]["dmem"]["devices"]
+        cells = [u for c in r.cycles
+                 for u in c["dmem"]["devices"]["display"]["text_updates"]]
+        assert dev["display"]["text_mode"] is True, isa
+        assert dev["display"]["cursor"] == 1, isa
+        assert [0, 0x0141] in cells, isa          # 'A' with fg 1
+        assert dev["keyboard"]["fifo"] == [], isa
+        assert r.device_summary["input_events"] == 1, isa
+
+
 # ── RISC-V variant profiles and compiled-C demos ─────────────────────
 RISCV_PROFILES = ("riscv", "rv32e", "rv32im", "rv32em")
 ALL_ISAS = ("riscv", "rv32e", "rv32im", "rv32em", "arm", "x86")
@@ -534,6 +584,8 @@ DEMO_INPUT = {
     "buttons_seg7": {"script": [{"at": {"pc": 8}, "buttons": {"mask": 5}}]},
     "keyboard_echo": {"script": [{"at": {"pc": 8},
                                   "keyboard": {"key": 0x5A, "down": True}}]},
+    "keyboard_text": {"script": [{"at": {"pc": 8},
+                                  "keyboard": {"key": 0x41, "down": True}}]},
     "sprite_buttons": {"script": [{"at": {"pc": 8},
                                    "buttons": {"mask": 2}}]},
 }
@@ -542,16 +594,18 @@ DEMO_INPUT = {
 def _device_sig(r):
     d = r.cycles[-1]["dmem"]["devices"]
     return (tuple(r.memory), tuple(d["seg7"]["digits"]),
-            d["display"]["frame_hash"], d["buttons"]["state"],
+            d["display"]["frame_hash"], d["display"]["cursor"],
+            d["buttons"]["state"],
             tuple(d["keyboard"]["fifo"]), d["sound"]["master"],
             tuple((c["period"], c["volume"], c["ctrl"])
                   for c in d["sound"]["channels"]))
 
 
 @pytest.mark.parametrize("demo", ["seg7_counter", "buttons_seg7",
-                                  "keyboard_echo", "display_bands",
-                                  "display_sprites", "sound_chord",
-                                  "infinite_bands", "sprite_buttons"])
+                                  "keyboard_echo", "keyboard_text",
+                                  "display_bands", "display_sprites",
+                                  "sound_chord", "infinite_bands",
+                                  "sprite_buttons"])
 @pytest.mark.parametrize("isa", ("rv32e", "rv32im", "rv32em"))
 def test_variant_device_demos_match_riscv(isa, demo):
     spec = DEMO_INPUT.get(demo)
@@ -766,6 +820,6 @@ def test_api_examples_list_device_demos(client, isa):
     devices = catalog.get(isa, {}).get("devices")
     assert devices is not None, isa
     names = {item["name"] for item in devices["items"]}
-    assert {"seg7_counter", "keyboard_echo", "buttons_seg7",
-            "display_bands", "display_sprites", "timer_irq",
+    assert {"seg7_counter", "keyboard_echo", "keyboard_text",
+            "buttons_seg7", "display_bands", "display_sprites", "timer_irq",
             "sound_chord", "infinite_bands", "sprite_buttons"} <= names

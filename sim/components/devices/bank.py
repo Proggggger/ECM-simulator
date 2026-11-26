@@ -5,7 +5,8 @@ window, advances time, replays input scripts, and produces the per-cycle
 from __future__ import annotations
 
 from .base import (
-    MMIO_BASE, MMIO_END, FB0_BASE, FB1_BASE, PATTERN_BASE, FB_WORDS, _mix,
+    MMIO_BASE, MMIO_END, FB0_BASE, FB1_BASE, TEXT_BASE, PATTERN_BASE,
+    FB_WORDS, TEXT_CELLS, _mix,
 )
 from .display import Display
 from .irq import IrqController
@@ -148,6 +149,8 @@ class DeviceBank:
             return self.display.read_fb(0, (off - (FB0_BASE - MMIO_BASE)) >> 2)
         if FB1_BASE - MMIO_BASE <= off < FB1_BASE - MMIO_BASE + FB_WORDS * 4:
             return self.display.read_fb(1, (off - (FB1_BASE - MMIO_BASE)) >> 2)
+        if TEXT_BASE - MMIO_BASE <= off < TEXT_BASE - MMIO_BASE + TEXT_CELLS * 4:
+            return self.display.read_text((off - (TEXT_BASE - MMIO_BASE)) >> 2)
         if PATTERN_BASE - MMIO_BASE <= off < PATTERN_BASE - MMIO_BASE + 8192:
             return self.display.read_pattern((off - (PATTERN_BASE - MMIO_BASE)) >> 2)
         return 0
@@ -165,6 +168,8 @@ class DeviceBank:
             self.display.write_fb(0, (off - (FB0_BASE - MMIO_BASE)) >> 2, value)
         elif FB1_BASE - MMIO_BASE <= off < FB1_BASE - MMIO_BASE + FB_WORDS * 4:
             self.display.write_fb(1, (off - (FB1_BASE - MMIO_BASE)) >> 2, value)
+        elif TEXT_BASE - MMIO_BASE <= off < TEXT_BASE - MMIO_BASE + TEXT_CELLS * 4:
+            self.display.write_text((off - (TEXT_BASE - MMIO_BASE)) >> 2, value)
         elif PATTERN_BASE - MMIO_BASE <= off < PATTERN_BASE - MMIO_BASE + 8192:
             self.display.write_pattern((off - (PATTERN_BASE - MMIO_BASE)) >> 2, value)
 

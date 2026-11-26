@@ -126,9 +126,10 @@ cheap to build on every ISA with existing encoders:
 | `0x0010_4000` | BUTTONS | 8 buttons, edge latches |
 | `0x0010_5000` | SEG7 | 8-digit hex indicator |
 | `0x0010_6000` | SOUND | 4 channels |
-| `0x0010_7000` | DISPLAY control | palette, sprite table, status |
+| `0x0010_7000` | DISPLAY control | palette, sprite table, text layer, status |
 | `0x0011_0000` | FRAMEBUFFER 0 | 128×96, 8 bpp = 12 KiB |
 | `0x0011_4000` | FRAMEBUFFER 1 | double buffer |
+| `0x0011_7000` | TEXT BUFFER | 16×12 cells, char + fg/bg palette index |
 | `0x0011_8000` | SPRITE PATTERNS | 256 tiles × 8×8 4 bpp = 8 KiB |
 
 Unmapped offsets inside the window read 0 and ignore writes (documented, not an
