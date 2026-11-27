@@ -12,9 +12,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from sim.components.devices import (
     BUTTONS_BASE, DISPLAY_BASE, FB0_BASE, FB_WORDS, IRQ_BASE, KEYBOARD_BASE,
-    MMIO_BASE, MMIO_END, PATTERN_BASE, SEG7_BASE, SOUND_BASE, TIMER0_BASE,
-    Buttons, DeviceBank, DeviceBus, Display, IrqController, Keyboard,
-    MultiPortDeviceBus, Seg7, Sound, Timer,
+    MMIO_BASE, MMIO_END, PATTERN_BASE, SEG7_BASE, SOUND_BASE, TEXT_BASE,
+    TEXT_CELLS, TIMER0_BASE, Buttons, DeviceBank, DeviceBus, Display,
+    IrqController, Keyboard, MultiPortDeviceBus, Seg7, Sound, Timer,
 )
 from sim.components.memory.dmem import DataMemory, MultiPortDataMemory
 from sim.harness import build_cpu, compile_and_simulate, simulate
@@ -168,6 +168,56 @@ def test_display_text_cursor_wraps_and_buffer_is_decoded():
     assert bank.read(0x0011_7000) == 0x0142
     assert bank.display.text[0] == 0x0142
     assert bank.display.baseline()["text"][0] == 0x0142
+
+
+def test_display_text_cursor_masks_and_out_reads_the_cursor_cell():
+    d = Display()
+    d.write_word(0x00, 0xFF)                 # CTRL only keeps 4 bits
+    assert d.read_word(0x00) == 0xF
+    d.write_word(0x18, (0xFF << 8) | 0x1F)   # row mod 12, column nibble
+    assert d.read_word(0x18) == ((0xFF % 12) << 8) | 0xF
+
+    d.write_word(0x18, 0)
+    d.write_word(0x20, 0x0142)               # 'B', fg 1 -> cursor advances
+    assert d.text[0] == 0x0142
+    assert d.read_word(0x20) == 0            # reads the *next* cell
+    d.write_word(0x18, 0)
+    assert d.read_word(0x20) == 0x0142       # rewind reads the cell at cursor
+
+
+def test_bank_text_window_bounds_hash_and_signature():
+    bank = DeviceBank()
+    last = TEXT_BASE + (TEXT_CELLS - 1) * 4
+    bank.write(last, 0x0F41)
+    assert bank.read(last) == 0x0F41
+    assert bank.display.text[-1] == 0x0F41
+
+    # The 768-byte window ends before PATTERN_BASE; the gap reads 0 and
+    # drops writes instead of aliasing pattern memory.
+    gap = TEXT_BASE + TEXT_CELLS * 4
+    bank.write(gap, 0x1234)
+    assert bank.read(gap) == 0
+    assert bank.display.text[-1] == 0x0F41
+
+    h = bank.display._hash
+    bank.write(TEXT_BASE, 0x0141)
+    assert bank.display._hash != h           # text is part of frame_hash
+    sig = bank.display.signature()
+    bank.display.write_word(0x18, 1)
+    assert bank.display.signature() != sig   # and the cursor is signed too
+
+
+def test_text_deltas_fold_until_flush_in_stream_mode():
+    bank = DeviceBank()
+    bank.set_hold_deltas(True)
+    bank.write(TEXT_BASE, 0x0141)
+    bank.begin_cycle()                       # held: do not clear deltas
+    assert bank.snapshot()["display"]["text_updates"] == [[0, 0x0141]]
+    bank.write(TEXT_BASE, 0x0142)
+    assert bank.snapshot()["display"]["text_updates"] == [[0, 0x0142]]
+    bank.flush_deltas()
+    assert bank.snapshot()["display"]["text_updates"] == []
+    assert bank.display.read_text(0) == 0x0142
 
 
 def test_display_vblank_pulses_once_per_frame():
@@ -536,13 +586,20 @@ def test_timer_demo_has_no_interrupts_on_other_models(model):
     assert r.cycles[-1]["dmem"]["devices"]["irq"]["takes"] == 0
 
 
-def test_arm_and_x86_seg7_demos():
+def test_arm_and_x86_seg7_demos_agree_across_models():
     for rel, reg in (("arm/devices/seg7_counter.asm", 5),
                      ("x86/devices/seg7_counter.asm", 2)):
-        r = _run_demo(rel, "single_cycle", cycles=400)
-        assert r.registers[reg] == 16
+        sigs = set()
+        for model in MODELS:
+            if rel.startswith("x86") and model == "superscalar":
+                continue                     # illustrative-only for x86
+            r = _run_demo(rel, model)
+            assert r.registers[reg] == 16, f"{rel} [{model}]"
+            assert all(v == 0 for v in r.memory), f"{rel} [{model}]"
+            sigs.add((tuple(r.memory),
+                      tuple(r.cycles[-1]["dmem"]["devices"]["seg7"]["digits"])))
+        assert len(sigs) == 1, f"{rel}: models diverged"
         assert r.cycles[-1]["dmem"]["devices"]["seg7"]["digits"][0] == 15
-        assert all(v == 0 for v in r.memory)
 
 
 def test_keyboard_text_demo_parity_all_models():
@@ -556,6 +613,22 @@ def test_keyboard_text_demo_parity_all_models():
             base = sig
         assert sig == base, f"{model} diverged from single_cycle"
     assert r.cycles[-1]["dmem"]["devices"]["display"]["cursor"] == 1
+
+
+@pytest.mark.parametrize("isa", ("arm", "x86"))
+def test_keyboard_text_demo_parity_on_arm_and_x86(isa):
+    spec = DEMO_INPUT["keyboard_text"]
+    sigs = set()
+    for model in MODELS:
+        if isa == "x86" and model == "superscalar":
+            continue                         # illustrative-only for x86
+        r = _run_demo(f"{isa}/devices/keyboard_text.asm", model,
+                      devices=spec, cycles=600)
+        d = r.cycles[-1]["dmem"]["devices"]["display"]
+        sigs.add((tuple(r.memory), d["frame_hash"], d["cursor"],
+                  d["text_mode"]))
+    assert len(sigs) == 1, f"{isa}: models diverged"
+    assert d["cursor"] == 1 and d["text_mode"] is True
 
 
 def test_keyboard_text_demo_echoes_on_every_isa():
@@ -700,7 +773,7 @@ def test_c_display_bands_demo_matches_asm_frame(isa):
     assert r.cycles[-1]["dmem"]["devices"]["display"]["frame_hash"] == base_hash
 
 
-@pytest.mark.parametrize("isa", RISCV_PROFILES)
+@pytest.mark.parametrize("isa", ALL_ISAS)
 def test_c_infinite_bands_demo_recolours_palette(isa):
     src = open(os.path.join(C_DEMOS, "devices_infinite_bands.c")).read()
     r = compile_and_simulate(isa, "single_cycle", src, cycles=4000,
@@ -725,7 +798,7 @@ def test_c_sprite_buttons_demo_tracks_buttons(isa):
     assert [1, 0x00FFE066] in pals
 
 
-@pytest.mark.parametrize("isa", RISCV_PROFILES)
+@pytest.mark.parametrize("isa", ALL_ISAS)
 def test_compiled_c_demo_parity_across_models(isa):
     # ooo/superscalar are excluded: compiled Core-C on riscv/arm needs the
     # link register, and x86 superscalar is illustrative only (see AGENTS.md).
@@ -823,3 +896,10 @@ def test_api_examples_list_device_demos(client, isa):
     assert {"seg7_counter", "keyboard_echo", "keyboard_text",
             "buttons_seg7", "display_bands", "display_sprites", "timer_irq",
             "sound_chord", "infinite_bands", "sprite_buttons"} <= names
+
+
+@pytest.mark.parametrize("isa", ("arm", "x86"))
+def test_api_examples_list_arm_x86_device_demos(client, isa):
+    catalog = client.get("/examples").get_json()
+    names = {item["name"] for item in catalog[isa]["devices"]["items"]}
+    assert {"seg7_counter", "keyboard_text"} <= names

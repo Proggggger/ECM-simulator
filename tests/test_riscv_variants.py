@@ -18,6 +18,7 @@ Pinned here:
      single_cycle for the M program, for each M-capable variant.
 """
 import os
+import re
 import sys
 
 import pytest
@@ -31,7 +32,7 @@ from sim.assembler.riscv import RV32EAssembler, RV32IMAssembler
 from sim.compiler import compile_c
 from sim.components.alu.standard import StandardALU
 from sim.core.signals import AluOp
-from sim.harness import PRESETS
+from sim.harness import PRESETS, compile_and_simulate
 from sim.isa.riscv.config import RISCV, RV32E, RV32EM, RV32IM
 from sim.isa.riscv.constants import Funct3, Opcode
 from sim.isa.riscv.decoder_component import (
@@ -328,3 +329,28 @@ def test_compiled_c_single_cycle_result(isa):
     r = simulate(preset=f"{isa}/single_cycle",
                  asm=compile_c(COMPILE_SRC, isa).asm, cycles=2000)
     assert r.registers[10] == COMPILE_EXPECTED
+
+
+# These compute samples all target the base riscv profile; the variant
+# profiles reuse that backend with different scratch registers (and hardware
+# multiply/divide on the M profiles). Run them all so codegen changes are
+# caught per profile, not just by the synthetic COMPILE_SRC above.
+C_DIR = os.path.join(os.path.dirname(__file__), "..", "programs", "c")
+C_SAMPLES = (
+    "sum_to_n.c", "fib_iter.c", "factorial_iter.c", "gcd.c",
+    "factorial_recursive.c", "fib_recursive.c", "collatz.c",
+    "array_sum.c", "array_fill.c", "nested_loops.c", "logic_ops.c",
+    "bubble_sort.c", "features_showcase.c",
+)
+
+
+@pytest.mark.parametrize("isa", ["rv32e", "rv32im", "rv32em"])
+@pytest.mark.parametrize("name", C_SAMPLES)
+def test_shipped_c_samples_run_on_variant_profiles(isa, name):
+    with open(os.path.join(C_DIR, name)) as f:
+        src = f.read()
+    m = re.search(r"Expected return value:\s*(-?\d+)", src)
+    assert m, f"{name}: missing Expected return value header"
+    r = compile_and_simulate(isa, "single_cycle", src, cycles=12000,
+                             until_stable=True)
+    assert r.registers[10] == int(m.group(1)), f"{name} on {isa}"

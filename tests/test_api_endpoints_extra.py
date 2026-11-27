@@ -442,6 +442,26 @@ class TestExamplesEndpoint(APITestBase):
                         return
         self.assertGreater(checked, 0, "catalog had no items to verify")
 
+    def test_catalog_lists_every_program_on_disk(self):
+        """The catalog must not hide existing (or newly added) examples."""
+        catalog = self.get_json("/examples")
+        listed = {item["file"] for isa in catalog.values()
+                  for payload in isa.values()
+                  for item in payload["items"]}
+        expected = set()
+        for isa in os.listdir(PROGRAMS_DIR):
+            isa_dir = os.path.join(PROGRAMS_DIR, isa)
+            if not os.path.isdir(isa_dir):
+                continue
+            for cat in os.listdir(isa_dir):
+                cat_dir = os.path.join(isa_dir, cat)
+                if not os.path.isdir(cat_dir) or cat == "dsa":
+                    continue          # dsa is intentionally not in the lab list
+                for fname in os.listdir(cat_dir):
+                    if fname.endswith(".asm"):
+                        expected.add(f"{isa}/{cat}/{fname}")
+        self.assertEqual(listed, expected)
+
     def test_valid_file_returns_content(self):
         data = self.get_json("/examples/riscv/algorithms/fibonacci.asm")
         self.assertEqual(data["file"], "riscv/algorithms/fibonacci.asm")

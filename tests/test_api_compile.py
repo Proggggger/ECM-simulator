@@ -131,6 +131,12 @@ class CExamplesAPITest(unittest.TestCase):
                                        "rv32em", "arm", "x86"},
                 f"{it['name']}: bad targets {it['targets']}")
 
+    def test_catalog_lists_every_c_sample_on_disk(self):
+        c_dir = os.path.join(os.path.dirname(__file__), "..", "programs", "c")
+        on_disk = {name[:-2] for name in os.listdir(c_dir)
+                   if name.endswith(".c")}
+        self.assertEqual({it["name"] for it in self._catalog()}, on_disk)
+
     def test_every_catalog_entry_loads_and_compiles_for_its_targets(self):
         for it in self._catalog():
             resp = self.client.get(f"/compiler/examples/{it['name']}")

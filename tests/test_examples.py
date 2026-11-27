@@ -46,6 +46,26 @@ class TestExamplePrograms(unittest.TestCase):
 
         self.assertGreater(count, 0, "No .asm files found in programs/")
 
+    def test_every_example_declares_expected_results(self):
+        """Programs without an ``Expected:`` header are silently skipped by
+        test_program_results; require every example to state one."""
+        if not os.path.isdir(PROGRAMS_DIR):
+            self.skipTest("programs/ directory not found")
+        missing = []
+        for isa in sorted(os.listdir(PROGRAMS_DIR)):
+            isa_dir = os.path.join(PROGRAMS_DIR, isa)
+            if isa not in VALID_ISAS or not os.path.isdir(isa_dir):
+                continue
+            for dirpath, _, filenames in os.walk(isa_dir):
+                for fname in sorted(filenames):
+                    if not fname.endswith(".asm"):
+                        continue
+                    fpath = os.path.join(dirpath, fname)
+                    with open(fpath) as f:
+                        if "Expected:" not in f.read():
+                            missing.append(os.path.relpath(fpath, PROGRAMS_DIR))
+        self.assertEqual(missing, [], f"examples lack an Expected: header: {missing}")
+
 
 if __name__ == "__main__":
     unittest.main()
