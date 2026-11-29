@@ -1,0 +1,405 @@
+{
+  "meta": {
+    "code": "en",
+    "name": "English",
+    "native_name": "English"
+  },
+  "ui": {
+    "title": "Instruction Reference",
+    "subtitle": "{isa} instruction set \u00b7 {count} instructions",
+    "language_label": "Language",
+    "details_label": "Details",
+    "example_label": "Example"
+  },
+  "categories": {
+    "arithmetic": "Arithmetic",
+    "logical": "Logical",
+    "shift": "Shift",
+    "immediate": "Immediate",
+    "upper_imm": "Upper Imm",
+    "memory": "Memory",
+    "branch": "Branch",
+    "jump": "Jump",
+    "multiply_divide": "Multiply/Divide (M)",
+    "move": "Move",
+    "control": "Control",
+    "stack": "Stack",
+    "misc": "Misc"
+  },
+  "instructions": {
+    "riscv.add": {
+      "description": "rd = rs1 + rs2",
+      "details": "Adds rs1 and rs2 and writes the low 32 bits to rd. Two's-complement addition is the same for signed and unsigned values, so overflow silently wraps instead of trapping."
+    },
+    "riscv.sub": {
+      "description": "rd = rs1 - rs2",
+      "details": "Subtracts rs2 from rs1 and writes the low 32 bits to rd. Wrap-around is silent; use SLT, SLTU or a branch to compare the operands afterwards."
+    },
+    "riscv.slt": {
+      "description": "rd = (rs1 < rs2) ? 1 : 0 (signed)",
+      "details": "Compares rs1 and rs2 as signed 32-bit integers and writes 1 when rs1 is smaller, otherwise 0. This is the primitive behind signed less-than branches and comparisons."
+    },
+    "riscv.sltu": {
+      "description": "rd = (rs1 < rs2) ? 1 : 0 (unsigned)",
+      "details": "Compares rs1 and rs2 as unsigned 32-bit values and writes 1 when rs1 is smaller. Use it for addresses and sizes, where the sign bit must not change the ordering."
+    },
+    "riscv.and": {
+      "description": "rd = rs1 & rs2",
+      "details": "Bitwise AND of the two registers. Commonly used to mask a value or to test individual bits together with a branch."
+    },
+    "riscv.or": {
+      "description": "rd = rs1 | rs2",
+      "details": "Bitwise OR of the two registers. Commonly used to merge bit fields or to set selected bits."
+    },
+    "riscv.xor": {
+      "description": "rd = rs1 ^ rs2",
+      "details": "Bitwise exclusive OR. XOR with itself clears a register (XOR rd, rd, rd) and XOR with -1 complements it."
+    },
+    "riscv.sll": {
+      "description": "rd = rs1 << rs2[4:0]",
+      "details": "Shifts rs1 left by the low 5 bits of rs2; vacated bits become zero. Bits shifted past bit 31 are discarded."
+    },
+    "riscv.srl": {
+      "description": "rd = rs1 >> rs2[4:0] (logical)",
+      "details": "Shifts rs1 right by the low 5 bits of rs2 and fills the top with zeros, treating the value as unsigned."
+    },
+    "riscv.sra": {
+      "description": "rd = rs1 >> rs2[4:0] (arithmetic)",
+      "details": "Shifts rs1 right by the low 5 bits of rs2 and replicates the sign bit, so negative values stay negative."
+    },
+    "riscv.addi": {
+      "description": "rd = rs1 + sign_extend(imm12)",
+      "details": "Adds a 12-bit signed immediate (-2048..2047). ADDI rd, x0, n is the usual way to load a small constant without touching memory."
+    },
+    "riscv.andi": {
+      "description": "rd = rs1 & sign_extend(imm12)",
+      "details": "ANDs rs1 with a 12-bit signed immediate that is sign-extended before use, so 0xFFF behaves as -1 and passes every bit through."
+    },
+    "riscv.ori": {
+      "description": "rd = rs1 | sign_extend(imm12)",
+      "details": "ORs rs1 with a sign-extended 12-bit immediate. Useful for setting several low bits at once."
+    },
+    "riscv.xori": {
+      "description": "rd = rs1 ^ sign_extend(imm12)",
+      "details": "XORs rs1 with a sign-extended 12-bit immediate. XORI rd, rs1, -1 inverts every bit of rs1."
+    },
+    "riscv.slti": {
+      "description": "rd = (rs1 < imm) ? 1 : 0 (signed)",
+      "details": "Compares rs1 with a signed 12-bit immediate and writes 1 when rs1 is smaller. Combine with a branch to build numeric tests against constants."
+    },
+    "riscv.sltiu": {
+      "description": "rd = (rs1 < imm) ? 1 : 0 (unsigned)",
+      "details": "Sign-extends the 12-bit immediate, then compares it with rs1 as unsigned. Remember that a negative literal becomes a very large unsigned value."
+    },
+    "riscv.slli": {
+      "description": "rd = rs1 << shamt",
+      "details": "Shifts rs1 left by a 5-bit shift amount (0..31) encoded in the instruction. Multiplying by a power of two is a shift."
+    },
+    "riscv.srli": {
+      "description": "rd = rs1 >> shamt (logical)",
+      "details": "Logically shifts rs1 right by a 5-bit shift amount (0..31), filling with zeros."
+    },
+    "riscv.srai": {
+      "description": "rd = rs1 >> shamt (arithmetic)",
+      "details": "Arithmetically shifts rs1 right by a 5-bit shift amount (0..31), replicating the sign bit."
+    },
+    "riscv.lui": {
+      "description": "rd = imm20 << 12",
+      "details": "Loads the upper 20 bits of a constant into rd and clears the low 12 bits. Pair it with ADDI to build a full 32-bit constant."
+    },
+    "riscv.auipc": {
+      "description": "rd = PC + (imm20 << 12)",
+      "details": "Adds the upper 20 bits of a PC-relative offset to the current instruction address. Combined with ADDI it forms PC-relative addressing without a dedicated loader."
+    },
+    "riscv.lw": {
+      "description": "rd = Mem[rs1 + offset]",
+      "details": "Loads a 32-bit word from the address rs1 + signed 12-bit offset. The effective address should be word-aligned; memory-mapped device registers also answer here."
+    },
+    "riscv.sw": {
+      "description": "Mem[rs1 + offset] = rs2",
+      "details": "Stores the low 32 bits of rs2 to the address rs1 + signed 12-bit offset. Stores become visible to other components on the next clock edge."
+    },
+    "riscv.beq": {
+      "description": "if (rs1 == rs2) PC += offset",
+      "details": "Branches to a label, encoded as a PC-relative 13-bit offset with a +/-4 KiB range. Taken branches usually cost an extra cycle in pipelined models."
+    },
+    "riscv.bne": {
+      "description": "if (rs1 != rs2) PC += offset",
+      "details": "Branches when the two registers differ. This is the usual loop-back test: compare a counter with zero and BNE back to the loop head."
+    },
+    "riscv.blt": {
+      "description": "if (rs1 < rs2) PC += offset (signed)",
+      "details": "Branches when rs1 is signed-less-than rs2. Combine with BGE to form a signed range check."
+    },
+    "riscv.bge": {
+      "description": "if (rs1 >= rs2) PC += offset (signed)",
+      "details": "Branches when rs1 is signed-greater-or-equal to rs2."
+    },
+    "riscv.bltu": {
+      "description": "if (rs1 < rs2) PC += offset (unsigned)",
+      "details": "Branches when rs1 is unsigned-less-than rs2. Use it for bounds checks on addresses and array indices."
+    },
+    "riscv.bgeu": {
+      "description": "if (rs1 >= rs2) PC += offset (unsigned)",
+      "details": "Branches when rs1 is unsigned-greater-or-equal to rs2."
+    },
+    "riscv.jal": {
+      "description": "rd = PC+4; PC += offset",
+      "details": "Jumps to a PC-relative label with a +/-1 MiB range and writes the return address (the next instruction) to rd. JAL x0, label is a plain jump."
+    },
+    "riscv.jalr": {
+      "description": "rd = PC+4; PC = rs1 + imm",
+      "details": "Computes the target rs1 + signed 12-bit immediate, clears its lowest bit, jumps there and writes PC+4 to rd. JALR x0, x1, 0 is an indirect jump; JALR x1, x5, 0 calls through a function pointer."
+    },
+    "riscv.mul": {
+      "description": "rd = (rs1 * rs2)[31:0]",
+      "details": "Multiplies the two registers and keeps the low 32 bits of the product. The result is the same for signed and unsigned low-half multiply."
+    },
+    "riscv.mulh": {
+      "description": "rd = (signed(rs1) * signed(rs2))[63:32]",
+      "details": "Multiplies rs1 and rs2 as signed 32-bit values and returns the high 32 bits of the 64-bit product. Combine with MUL for a full 64-bit result."
+    },
+    "riscv.mulhsu": {
+      "description": "rd = (signed(rs1) * unsigned(rs2))[63:32]",
+      "details": "Multiplies a signed rs1 by an unsigned rs2 and returns the high 32 bits. This is the mixed-sign case used when scaling signed values by unsigned constants."
+    },
+    "riscv.mulhu": {
+      "description": "rd = (unsigned(rs1) * unsigned(rs2))[63:32]",
+      "details": "Multiplies both operands as unsigned 32-bit values and returns the high 32 bits of the product."
+    },
+    "riscv.div": {
+      "description": "rd = rs1 / rs2 (signed); div0 = -1",
+      "details": "Signed division truncating toward zero. Division by zero yields -1 and the overflow case INT_MIN / -1 yields INT_MIN, so it never traps."
+    },
+    "riscv.divu": {
+      "description": "rd = rs1 / rs2 (unsigned); div0 = 2^32-1",
+      "details": "Unsigned division. Division by zero yields 0xFFFFFFFF rather than trapping."
+    },
+    "riscv.rem": {
+      "description": "rd = rs1 % rs2 (signed); div0 = rs1",
+      "details": "Signed remainder; the result takes the sign of the dividend. Division by zero returns rs1, and the INT_MIN / -1 overflow case returns 0."
+    },
+    "riscv.remu": {
+      "description": "rd = rs1 % rs2 (unsigned); div0 = rs1",
+      "details": "Unsigned remainder. Division by zero returns rs1 so modulo-based loops do not fault."
+    },
+
+    "arm.add.reg": {
+      "description": "Xd = Xn + Xm",
+      "details": "Adds two general registers on the 32-bit data path. Register 31 is XZR: reading it yields 0 and writing it discards the result, which is handy for discarding a value."
+    },
+    "arm.sub.reg": {
+      "description": "Xd = Xn - Xm",
+      "details": "Subtracts Xm from Xn. The flags are left untouched; use SUBS or CMP when you need a condition code afterwards."
+    },
+    "arm.subs.reg": {
+      "description": "Xd = Xn - Xm; set flags",
+      "details": "Subtracts Xm from Xn, writes the result to Xd and updates the NZCV condition flags from the subtraction. SUBS XZR, Xn, Xm is the same as CMP."
+    },
+    "arm.cmp.reg": {
+      "description": "Xn - Xm; set flags (discard result)",
+      "details": "Alias for SUBS XZR, Xn, Xm: it updates the condition flags without keeping the difference, so a following B.EQ/B.NE/B.LT can branch on the comparison."
+    },
+    "arm.and": {
+      "description": "Xd = Xn & Xm",
+      "details": "Bitwise AND of two registers, written to Xd. This subset of the assembler has no immediate form, so masks must live in a register."
+    },
+    "arm.orr": {
+      "description": "Xd = Xn | Xm",
+      "details": "Bitwise OR of two registers. ORR Xd, XZR, Xm is the canonical register move."
+    },
+    "arm.eor": {
+      "description": "Xd = Xn ^ Xm",
+      "details": "Bitwise exclusive OR of two registers. XOR with itself clears a register."
+    },
+    "arm.add.imm": {
+      "description": "Xd = Xn + imm12",
+      "details": "Adds an unsigned 12-bit immediate. The assembler also accepts a value that is a multiple of 4096 by using the instruction's optional 12-bit left shift; negative values must use SUB."
+    },
+    "arm.sub.imm": {
+      "description": "Xd = Xn - imm12",
+      "details": "Subtracts an unsigned 12-bit immediate. Use ADD with the positive value to add a negative constant."
+    },
+    "arm.movz": {
+      "description": "Xd = imm16 (zero-extend)",
+      "details": "Moves a 16-bit immediate into Xd and zero-fills the upper half. The assembler accepts either a plain 16-bit value or one whose low 16 bits are zero (it then uses the high-half encoding)."
+    },
+    "arm.mov": {
+      "description": "Alias for MOVZ",
+      "details": "Convenience spelling of MOVZ for a non-negative immediate that fits the 16-bit or shifted 16-bit forms."
+    },
+    "arm.ldr": {
+      "description": "Xt = Mem[Xn + off]",
+      "details": "Loads a word using an unsigned scaled offset: the 12-bit field is multiplied by 8, so the offset must be a non-negative multiple of 8. For unaligned or negative offsets the assembler rejects the instruction."
+    },
+    "arm.str": {
+      "description": "Mem[Xn + off] = Xt",
+      "details": "Stores a word with the same unsigned, 8-byte-scaled offset rules as LDR. Store to address 0 is a NOP and the device registers sit at fixed high addresses."
+    },
+    "arm.b": {
+      "description": "PC = PC + offset",
+      "details": "Unconditional PC-relative branch with a +/-128 MiB range. Use it for loops and to skip over blocks."
+    },
+    "arm.bl": {
+      "description": "X30 = PC+4; PC = PC + offset",
+      "details": "Branch with link: saves the return address in X30 and jumps. The matching return is RET, which jumps back to X30."
+    },
+    "arm.b.eq": {
+      "description": "Branch if equal (Z=1)",
+      "details": "Branches when the last flag-setting instruction left Z=1, i.e. the comparison result was zero."
+    },
+    "arm.b.ne": {
+      "description": "Branch if not equal (Z=0)",
+      "details": "Branches when Z=0. This is the usual loop-back branch after decrementing a counter and comparing it with zero."
+    },
+    "arm.b.lt": {
+      "description": "Branch if less than (N!=V)",
+      "details": "Signed less-than branch, taken when the negative flag differs from the overflow flag."
+    },
+    "arm.b.ge": {
+      "description": "Branch if greater/equal (N==V)",
+      "details": "Signed greater-or-equal branch, taken when the negative flag equals the overflow flag."
+    },
+    "arm.b.gt": {
+      "description": "Branch if greater (Z=0, N==V)",
+      "details": "Signed greater-than branch: not equal and N==V."
+    },
+    "arm.b.le": {
+      "description": "Branch if less/equal (Z=1 or N!=V)",
+      "details": "Signed less-or-equal branch: equal, or the negative flag differs from overflow."
+    },
+    "arm.cbz": {
+      "description": "Branch if Xt == 0",
+      "details": "Compares a register with zero and branches without reading or changing the condition flags."
+    },
+    "arm.cbnz": {
+      "description": "Branch if Xt != 0",
+      "details": "Branches when the register is non-zero, again without touching the condition flags. A common loop head test."
+    },
+    "arm.ret": {
+      "description": "PC = Xn (default X30)",
+      "details": "Returns to the address in X30, or in an explicit register if one is given. The assembler defaults to X30, which is where BL leaves the return address."
+    },
+    "arm.nop": {
+      "description": "No operation",
+      "details": "The architectural HINT #0 encoding (0xD503201F). It advances the PC and does nothing else; it is also useful as a non-branch filler in an idle loop so interrupts can be accepted."
+    },
+
+    "x86.mov.imm32": {
+      "description": "r32 = imm32",
+      "details": "Loads a full 32-bit immediate into a general register. Use it to materialise addresses and counters."
+    },
+    "x86.mov.reg": {
+      "description": "dst = src",
+      "details": "Copies one 32-bit register into another. The source is unchanged."
+    },
+    "x86.mov.load": {
+      "description": "r32 = Mem[base]",
+      "details": "Loads a 32-bit word from the address held in the base register. Device registers are reached the same way because memory-mapped I/O is decoded before RAM."
+    },
+    "x86.mov.store": {
+      "description": "Mem[base] = r32",
+      "details": "Stores the low 32 bits of the register to the address in the base register. Stores retire on the clock edge, so the value appears one cycle later."
+    },
+    "x86.mov.load_disp8": {
+      "description": "r32 = Mem[base + disp8]",
+      "details": "Loads from base plus a signed 8-bit displacement in -128..127. Larger offsets need an explicit ADD into a scratch register first."
+    },
+    "x86.add.reg": {
+      "description": "dst += src; set flags",
+      "details": "Adds a register to the destination and updates the arithmetic flags. Overflow wraps within 32 bits."
+    },
+    "x86.add.imm": {
+      "description": "dst += imm8; set flags",
+      "details": "Adds a signed 8-bit immediate in -128..127 and updates the flags. For bigger constants load the value into a register first."
+    },
+    "x86.sub.reg": {
+      "description": "dst -= src; set flags",
+      "details": "Subtracts a register from the destination and updates the flags."
+    },
+    "x86.sub.imm": {
+      "description": "dst -= imm8; set flags",
+      "details": "Subtracts a signed 8-bit immediate and updates the flags. This is the usual way to decrement a loop counter."
+    },
+    "x86.cmp.reg": {
+      "description": "dst - src; set flags (no store)",
+      "details": "Computes the difference purely to set the flags; neither operand is written. Follow it with JE/JNE/JL/JGE/JLE/JG."
+    },
+    "x86.cmp.imm": {
+      "description": "dst - imm8; set flags (no store)",
+      "details": "Compares the destination with a signed 8-bit immediate and sets the flags without storing the difference."
+    },
+    "x86.and.reg": {
+      "description": "dst &= src; set flags",
+      "details": "Bitwise AND, storing the result in the destination and updating the flags. AND reg, reg clears the zero flag based on the value."
+    },
+    "x86.and.imm": {
+      "description": "dst &= imm8; set flags",
+      "details": "ANDs the destination with a signed 8-bit immediate. The immediate is sign-extended, so masks above 0x7F need XOR with -1 or a register."
+    },
+    "x86.or.reg": {
+      "description": "dst |= src; set flags",
+      "details": "Bitwise OR into the destination, updating the flags."
+    },
+    "x86.or.imm": {
+      "description": "dst |= imm8; set flags",
+      "details": "ORs a signed 8-bit immediate into the destination and updates the flags."
+    },
+    "x86.xor.reg": {
+      "description": "dst ^= src; set flags",
+      "details": "Bitwise exclusive OR into the destination. XOR reg, reg is the idiomatic way to zero a register."
+    },
+    "x86.xor.imm": {
+      "description": "dst ^= imm8; set flags",
+      "details": "XORs a signed 8-bit immediate into the destination. The imm8 field is sign-extended, so 0x0F works while 0xFF does not fit; use -1 for a full mask."
+    },
+    "x86.jmp": {
+      "description": "Unconditional jump",
+      "details": "Jumps to a label. The assembler starts with a 1-byte relative encoding and relaxes to a 4-byte displacement when the target is out of rel8 range."
+    },
+    "x86.je": {
+      "description": "Jump if equal (ZF=1)",
+      "details": "Jumps when the zero flag is set, normally after CMP or SUB."
+    },
+    "x86.jne": {
+      "description": "Jump if not equal (ZF=0)",
+      "details": "Jumps when the zero flag is clear. This is the classic loop-back condition after decrementing a counter."
+    },
+    "x86.jl": {
+      "description": "Jump if less (SF!=OF)",
+      "details": "Signed less-than jump, taken when the sign flag differs from the overflow flag."
+    },
+    "x86.jge": {
+      "description": "Jump if greater/equal (SF==OF)",
+      "details": "Signed greater-or-equal jump, taken when the sign flag equals the overflow flag."
+    },
+    "x86.jle": {
+      "description": "Jump if less/equal",
+      "details": "Signed less-or-equal jump: taken when ZF=1 or SF differs from OF."
+    },
+    "x86.jg": {
+      "description": "Jump if greater",
+      "details": "Signed greater jump: taken when ZF=0 and SF equals OF."
+    },
+    "x86.call": {
+      "description": "Push return addr; jump to label",
+      "details": "Pushes the address of the next instruction onto the stack and transfers control to the label. The matching RET pops that address. This ISA model has no calling convention beyond the stack."
+    },
+    "x86.ret": {
+      "description": "Pop return addr; jump to it",
+      "details": "Pops the top of stack into the instruction pointer, completing a CALL. Make sure ESP points at a return address."
+    },
+    "x86.push": {
+      "description": "ESP -= 4; Mem[ESP] = r32",
+      "details": "Decrements the stack pointer by four and stores the register there. The stack grows downward."
+    },
+    "x86.pop": {
+      "description": "r32 = Mem[ESP]; ESP += 4",
+      "details": "Loads a word from the stack pointer and then increments it by four. In this datapath POP cannot restore ESP (pinned by a strict xfail), so do not rely on the stack pointer advancing after a POP."
+    },
+    "x86.nop": {
+      "description": "No operation",
+      "details": "A single 0x90 byte that advances the instruction pointer and does nothing else."
+    }
+  }
+}

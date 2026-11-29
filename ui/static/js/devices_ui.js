@@ -1204,6 +1204,36 @@
         }
     }, true);
 
+    function snapshot() {
+        return {
+            open: Array.from(openSet),
+            inputEvents: inputEvents.slice(),
+            programIdentity: lastProgramText,
+            timerClock: timerCommitsChk && timerCommitsChk.checked ? 'commits' : 'cycles',
+        };
+    }
+
+    function restore(state) {
+        if (!state || typeof state !== 'object') return;
+        inputEvents = Array.isArray(state.inputEvents) ? state.inputEvents.slice() : [];
+        lastProgramText = typeof state.programIdentity === 'string'
+            ? state.programIdentity : null;
+        if (timerCommitsChk) timerCommitsChk.checked = state.timerClock === 'commits';
+        const restored = new Set(Array.isArray(state.open) ? state.open : []);
+        openSet.clear();
+        DEVICES.forEach(name => {
+            if (!wins[name]) return;
+            const open = restored.has(name);
+            wins[name].classList.toggle('open', open);
+            if (open) {
+                openSet.add(name);
+                ensureContent(name);
+            }
+        });
+        lastFocused = null;
+        syncLauncher();
+    }
+
     // ── public surface ──────────────────────────────────────────────
     window.DevicesUI = {
         open: openWin,
@@ -1218,6 +1248,8 @@
         isOpen: (name) => openSet.has(name),
         openNames: () => Array.from(openSet),
         _inputEvents: () => inputEvents.slice(),
+        snapshot,
+        restore,
     };
 
     // Opening a device window via keyboard/menu should also work before any

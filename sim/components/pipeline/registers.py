@@ -102,6 +102,7 @@ class ID_EX(ComponentBase):
         "jal_in":        Port(1,  "in"), "jalr_in":       Port(1,  "in"),
         "wb_sel_in":     Port(2,  "in"),
         "write_flags_in": Port(1, "in"),
+        "branch_compare_in": Port(1, "in"),
         "predicted_taken_in": Port(1, "in"),
         # Valid propagation from upstream (IF/ID)
         "valid_in":      Port(1,  "in",  "Valid from IF/ID"),
@@ -124,6 +125,7 @@ class ID_EX(ComponentBase):
         "jal_out":       Port(1,  "out"), "jalr_out":      Port(1,  "out"),
         "wb_sel_out":    Port(2,  "out"),
         "write_flags_out": Port(1, "out"),
+        "branch_compare_out": Port(1, "out"),
         "predicted_taken_out": Port(1, "out"),
         "valid":         Port(1,  "out"),
     }
@@ -135,7 +137,7 @@ class ID_EX(ComponentBase):
         "alu_op", "alu_src", "use_pc",
         "mem_read", "mem_write", "reg_write",
         "branch", "branch_cond", "jal", "jalr", "wb_sel",
-        "predicted_taken", "write_flags",
+        "predicted_taken", "write_flags", "branch_compare",
     ]
 
     def __init__(self, **kw):
@@ -200,8 +202,9 @@ class EX_MEM(ComponentBase):
         "predicted_taken_in": Port(1, "in"),
         # Flags captured at EX (ARM/x86: condition for THIS instruction's
         # branch resolution — a younger flag-writer in EX must not clobber it)
-        "flags_zero_in":   Port(1,  "in"),
-        "flags_result_in": Port(32, "in"),
+        "flags_zero_in":     Port(1,  "in"),
+        "flags_result_in":   Port(32, "in"),
+        "flags_overflow_in": Port(1,  "in"),
         # Valid propagation from upstream (ID/EX)
         "valid_in":      Port(1,  "in",  "Valid from ID/EX"),
         # Pipeline control
@@ -224,8 +227,9 @@ class EX_MEM(ComponentBase):
         "jal_out":       Port(1,  "out"), "jalr_out":       Port(1,  "out"),
         "wb_sel_out":    Port(2,  "out"),
         "predicted_taken_out": Port(1, "out"),
-        "flags_zero_out":   Port(1,  "out"),
-        "flags_result_out": Port(32, "out"),
+        "flags_zero_out":     Port(1,  "out"),
+        "flags_result_out":   Port(32, "out"),
+        "flags_overflow_out": Port(1,  "out"),
         "valid":         Port(1,  "out"),
     }
 
@@ -233,7 +237,7 @@ class EX_MEM(ComponentBase):
         "alu_result", "alu_zero", "rs2_data", "rd", "pc", "pc4", "imm", "rs1_data",
         "mem_read", "mem_write", "reg_write",
         "branch", "branch_cond", "jal", "jalr", "wb_sel",
-        "predicted_taken", "flags_zero", "flags_result",
+        "predicted_taken", "flags_zero", "flags_result", "flags_overflow",
     ]
 
     def __init__(self, **kw):

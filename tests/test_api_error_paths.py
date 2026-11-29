@@ -223,6 +223,31 @@ class TestUnknownIdentifiers:
         assert resp.status_code == 200, resp.data[:200]
         assert json.loads(resp.data)["instructions"]
 
+    @pytest.mark.parametrize("lang", ["zz", "xx-YY", "klingon", "e"])
+    def test_cheatsheet_unknown_or_malformed_language_is_400(self, client, lang):
+        body = assert_json_error(
+            client.get(f"/cheatsheet/riscv?lang={lang}"), allowed=(400,))
+        assert "language" in body["error"].lower()
+
+    @pytest.mark.parametrize("lang", ["../en", "en/../en", "..%2Fen",
+                                      "%2e%2e/en", "en.json", "a" * 40])
+    def test_cheatsheet_language_cannot_traverse_paths(self, client, lang):
+        """The lang query is validated by regex, never joined to a path."""
+        assert_json_error(client.get(f"/cheatsheet/riscv?lang={lang}"),
+                          allowed=(400,))
+
+    @pytest.mark.parametrize("lang", ["en", "EN", "En", ""])
+    def test_cheatsheet_language_is_case_insensitive(self, client, lang):
+        resp = client.get(f"/cheatsheet/riscv?lang={lang}")
+        assert resp.status_code == 200, resp.data[:200]
+        body = json.loads(resp.data)
+        assert body["language"] == "en"
+        assert body["instructions"]
+
+    def test_cheatsheet_unknown_isa_still_404_with_valid_language(self, client):
+        assert_json_error(client.get("/cheatsheet/mips?lang=en"),
+                          allowed=(404,))
+
     @pytest.mark.parametrize("preset", [
         "riscv/nonexistent", "sparc/single_cycle", "riscv", "single_cycle",
         "riscv/single_cycle/extra", "RISCV/SINGLE_CYCLE", "../api/app",

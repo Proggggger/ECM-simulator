@@ -94,10 +94,10 @@ def build(
 
     # ── Dispatch gate: a ROB/RS entry is allocated for register-writing
     #    OR memory-writing OR plain flag-setting (CMP/SUBS) instructions.
-    #    Conditional branches (including CBNZ/CBZ, which also set flags) are
-    #    NEVER dispatched — they self-resolve, and dispatching a held branch
-    #    would re-allocate a ROB entry every stalled cycle.  flagset_gate
-    #    isolates plain flag-setters: sets_flags AND NOT branch.
+    #    Conditional branches (including self-comparing CBNZ/CBZ) are NEVER
+    #    dispatched — they self-resolve, and dispatching a held branch would
+    #    re-allocate a ROB entry every stalled cycle.  flagset_gate isolates
+    #    plain flag-setters: sets_flags AND NOT branch.
     b.wire("decode.reg_write",  "dispatch_gate.a")
     b.wire("decode.mem_write",  "dispatch_gate.b")
     b.wire("decode.sets_flags", "flagset_gate.a")
@@ -157,6 +157,7 @@ def build(
     b.wire("rs.exec_valid",     "rob.complete_en")
     b.wire("rs.exec_rob_tag",   "rob.complete_tag")
     b.wire("alu.result",        "rob.complete_value")
+    b.wire("alu.overflow",      "rob.complete_overflow")
     b.wire("dmem.rdata",        "rob.complete_mem_value")
     b.wire("rs.exec_valid",     "rs.cdb_en")
     b.wire("rs.exec_rob_tag",   "rs.cdb_tag")
@@ -180,6 +181,7 @@ def build(
     # ── Committed flags (latched at ROB commit, in program order) ───
     b.wire("rob.commit_write_flags", "committed_flags.commit_write_flags")
     b.wire("rob.commit_value",       "committed_flags.commit_value")
+    b.wire("rob.commit_overflow",    "committed_flags.commit_overflow")
 
     # ── Self-comparing branch comparator (CBNZ/CBZ: reg vs zero) ────
     # Fed by the (serialized, settled) register file via alu_mux.
@@ -188,11 +190,13 @@ def build(
     b.wire("decode.alu_op",     "branch_alu.op")
 
     # ── Branch flag-source mux: CBNZ/CBZ comparator vs B.cond flags ─
-    b.wire("decode.sets_flags",          "flag_mux.select")
+    b.wire("decode.branch_compare",     "flag_mux.select")
     b.wire("branch_alu.zero",            "flag_mux.a_zero")
     b.wire("branch_alu.result",          "flag_mux.a_result")
+    b.wire("branch_alu.overflow",        "flag_mux.a_overflow")
     b.wire("committed_flags.zero_out",   "flag_mux.b_zero")
     b.wire("committed_flags.result_out", "flag_mux.b_result")
+    b.wire("committed_flags.overflow_out", "flag_mux.b_overflow")
 
     # ── Branch Resolution ───────────────────────────────────────────
     # The branch is held (fetch stalled) until the ROB drains, so the most
@@ -208,6 +212,7 @@ def build(
     b.wire("decode.jalr",       "branch.jalr")
     b.wire("flag_mux.zero_out",   "branch.alu_zero")
     b.wire("flag_mux.result_out", "branch.alu_result")
+    b.wire("flag_mux.overflow_out", "branch.alu_overflow")
     b.wire("rob.empty",         "branch.rob_empty")
     b.wire("branch.stall",      "fetch.stall")
     b.wire("branch.next_pc",    "fetch.next_pc")

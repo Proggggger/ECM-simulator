@@ -1315,6 +1315,7 @@ class LayoutEngine {
             case 'regfile':
                 return '';
             case 'alu':
+            case 'branch_alu':
                 return state.result !== undefined ? `0x${(state.result >>> 0).toString(16).toUpperCase()}` : '';
             case 'alu_mux':
                 return '';
@@ -1326,10 +1327,21 @@ class LayoutEngine {
                 return state.branch_taken ? 'TAKEN' : '';
             case 'bpred':
                 return String(state.prediction || '');
-            case 'flags_reg': {
+            case 'flags_reg':
+            case 'committed_flags': {
                 const z = state.zero ? 'Z=1' : 'Z=0';
+                const of = state.overflow ? ' OF=1' : '';
                 const wf = state.write_flags ? ' SET' : '';
-                return z + wf;
+                return z + of + wf;
+            }
+            case 'flag_mux': {
+                const source = state.select ? 'CMP' : 'FLAGS';
+                const of = state.overflow ? ' OF=1' : '';
+                return source + of;
+            }
+            case 'flags_select': {
+                const of = state.overflow ? ' OF=1' : '';
+                return (state.write_flags ? 'SET' : 'HOLD') + of;
             }
 
             // Pipeline registers (state exposes bare keys, hex strings)

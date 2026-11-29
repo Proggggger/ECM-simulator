@@ -699,6 +699,100 @@ def test_variant_timer_demo_takes_interrupts(isa):
             == base.cycles[-1]["dmem"]["devices"]["irq"]["takes"] > 5)
 
 
+# ── ARM and x86 device demos ─────────────────────────────────────────
+DEVICE_DEMO_SET = (
+    "seg7_counter", "keyboard_echo", "keyboard_text", "buttons_seg7",
+    "display_bands", "display_sprites", "sound_chord", "infinite_bands",
+    "sprite_buttons",
+)
+
+
+@pytest.mark.parametrize("isa", ALL_ISAS)
+def test_every_isa_ships_every_device_demo(isa):
+    """Device demos are ISA-agnostic: each profile ships the same set.
+
+    x86's X86Fetch has no interrupt ports, so its timer demo is the polling
+    ``timer_poll`` variant; every other ISA ships ``timer_irq``.
+    """
+    dev_dir = os.path.join(PROGRAMS, isa, "devices")
+    for name in DEVICE_DEMO_SET:
+        assert os.path.isfile(os.path.join(dev_dir, name + ".asm")), (
+            f"{isa}: missing {name}.asm")
+    timer = "timer_poll" if isa == "x86" else "timer_irq"
+    assert os.path.isfile(os.path.join(dev_dir, timer + ".asm")), (
+        f"{isa}: missing {timer}.asm")
+
+
+@pytest.mark.parametrize("isa", ("arm", "x86"))
+@pytest.mark.parametrize("demo", ("seg7_counter", "buttons_seg7",
+                                  "keyboard_echo", "display_bands",
+                                  "display_sprites", "sound_chord"))
+def test_arm_x86_device_demos_match_riscv_state(isa, demo):
+    """Same program, same device state: these demos write a deterministic
+    sequence, so even the incremental frame hash must match riscv."""
+    spec = DEMO_INPUT.get(demo)
+    devices = spec if spec is not None else True
+    base = _run_demo(f"riscv/devices/{demo}.asm", "single_cycle",
+                     devices=devices)
+    got = _run_demo(f"{isa}/devices/{demo}.asm", "single_cycle",
+                    devices=devices)
+    assert _device_sig(got) == _device_sig(base)
+    assert all(v == 0 for v in got.memory)      # MMIO never aliases RAM
+
+
+@pytest.mark.parametrize("isa", ("arm", "x86"))
+def test_infinite_bands_on_arm_and_x86_recolours_the_palette(isa):
+    r = _run_demo(f"{isa}/devices/infinite_bands.asm", "single_cycle",
+                  cycles=2500, until_stable=False)
+    updates = [u for c in r.cycles
+               for u in c["dmem"]["devices"]["display"]["palette_updates"]]
+    fb = [w for c in r.cycles
+          for w in c["dmem"]["devices"]["display"]["framebuffers"][0]["dirty"]]
+    assert len(updates) > 8, isa
+    assert all(i >= 1 for i, _ in updates), isa    # palette[0] stays background
+    assert fb[0] == [0, 0x01010101], isa
+    assert fb[-1][0] > fb[0][0], isa               # painting moves down the screen
+
+
+@pytest.mark.parametrize("isa", ("arm", "x86"))
+def test_button_sprite_demo_steers_on_arm_and_x86(isa):
+    spec = {"script": [{"at": {"pc": 8}, "buttons": {"mask": 2}},
+                       {"at": {"cycle": 400}, "buttons": {"mask": 0}}]}
+    r = _run_demo(f"{isa}/devices/sprite_buttons.asm", "single_cycle",
+                  devices=spec, cycles=800, until_stable=False)
+    oam = r.cycles[-1]["dmem"]["devices"]["display"]["oam"]
+    assert oam[3] == 8, isa              # sprite 0 enabled
+    assert 56 < oam[0] <= 120, isa       # "right" moved it, within the clamp
+    assert oam[1] == 44, isa             # vertical position untouched
+
+
+@pytest.mark.parametrize("model", ("single_cycle", "configurable"))
+def test_arm_timer_demo_takes_and_returns_interrupts(model):
+    r = _run_demo("arm/devices/timer_irq.asm", model, cycles=400,
+                  until_stable=False)
+    dev = r.cycles[-1]["dmem"]["devices"]
+    assert dev["irq"]["takes"] >= 6
+    assert dev["irq"]["returns"] >= 5
+    assert r.registers[9] == 6           # X9 counts handler entries
+    assert dev["timer0"]["ctrl"] == 0    # stopped on the sixth interrupt
+
+
+@pytest.mark.parametrize("model", ("multicycle", "pipeline", "ooo",
+                                   "superscalar"))
+def test_arm_timer_demo_polls_on_other_models(model):
+    r = _run_demo("arm/devices/timer_irq.asm", model, cycles=200,
+                  until_stable=False)
+    assert r.cycles[-1]["dmem"]["devices"]["irq"]["takes"] == 0
+
+
+def test_x86_timer_demo_polls_six_matches_and_stops():
+    r = _run_demo("x86/devices/timer_poll.asm", "single_cycle", cycles=1000)
+    dev = r.cycles[-1]["dmem"]["devices"]
+    assert r.registers[7] == 6           # EDI counts the six match events
+    assert dev["timer0"]["ctrl"] == 0    # stopped on the sixth
+    assert dev["irq"]["takes"] == 0      # X86Fetch has no interrupt ports
+
+
 def test_configurable_ram_stores_commit_behind_the_device_bus():
     """Regression: ``gate_mem_wen`` settles AFTER ``dmem`` in the eval order.
 
@@ -902,4 +996,6 @@ def test_api_examples_list_device_demos(client, isa):
 def test_api_examples_list_arm_x86_device_demos(client, isa):
     catalog = client.get("/examples").get_json()
     names = {item["name"] for item in catalog[isa]["devices"]["items"]}
-    assert {"seg7_counter", "keyboard_text"} <= names
+    expected = set(DEVICE_DEMO_SET)
+    expected.add("timer_poll" if isa == "x86" else "timer_irq")
+    assert expected <= names

@@ -101,6 +101,33 @@ body::before {
     align-items: center;
 }
 
+/* -- Run settings row (cycle budget, live pace, example loading) ---- */
+.cpu-sim__runbar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 8px 20px;
+    background: var(--bg-card);
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(12px);
+}
+.runbar__group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.runbar__field {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+}
+.runbar__field input { width: 70px; }
+.runbar__field input[type="number"]:disabled { opacity: 0.55; }
+
 /* -- Selectors ----------------------------------------------------- */
 .cpu-sim__selector {
     display: flex;
@@ -508,18 +535,14 @@ select:focus, input:focus {
     border-color: var(--accent);
     box-shadow: 0 0 0 2px var(--accent-glow);
 }
-.cpu-sim__cycle-info {
+.program-actions {
     display: flex;
-    gap: 8px;
     align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
     margin-top: 8px;
 }
-.cpu-sim__cycle-info label {
-    font-size: 0.8rem;
-    color: var(--text-muted);
-}
-.cpu-sim__cycle-info input { width: 70px; }
-.cpu-sim__cycle-info input[type="number"]:disabled { opacity: 0.55; }
+.program-actions .compiler-controls { margin-top: 0; }
 #live-controls {
     display: inline-flex;
     align-items: center;
@@ -563,6 +586,50 @@ select:focus, input:focus {
 }
 .cpu-sim__registers .reg__name { color: var(--text-muted); }
 .cpu-sim__registers .reg__val  { color: var(--text); font-weight: 500; }
+
+/* -- Condition flags (ARM NZCV / x86 EFLAGS) ----------------------- */
+.cpu-sim__flags {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.flags-chips {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.flag-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border: 1px solid var(--border-light);
+    border-radius: 4px;
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    transition: background var(--transition), border-color var(--transition);
+}
+.flag-chip b { font-weight: 700; color: var(--text); }
+.flag-chip--on {
+    border-color: var(--accent);
+    background: var(--accent-glow);
+    color: var(--text);
+}
+.flag-chip--on b { color: var(--accent); }
+.flag-chip--na { opacity: 0.4; }
+.flag-chip--changed { box-shadow: 0 0 0 1px var(--accent); }
+.flags-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    color: var(--text-muted);
+}
+.flags-meta__v { color: var(--text); }
 
 /* -- Diagram ------------------------------------------------------- */
 .cpu-sim__diagram {
@@ -959,6 +1026,44 @@ marker#arrowhead path { fill: var(--text-dim); }
     font-weight: 700;
     color: var(--text);
 }
+.cheatsheet-panel__titles {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.cheatsheet-panel__subtitle {
+    font-size: 0.68rem;
+    color: var(--text-muted);
+}
+
+.cheatsheet-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--border);
+}
+.cheatsheet-toolbar label {
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+}
+.cheatsheet-lang {
+    margin-left: auto;
+    min-width: 130px;
+    padding: 4px 8px;
+    font-size: 0.72rem;
+    background: var(--bg-elevated);
+    color: var(--text);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius);
+}
+.cheatsheet-lang:focus {
+    outline: none;
+    border-color: var(--accent);
+}
 
 .cheatsheet-panel__body {
     flex: 1;
@@ -999,6 +1104,26 @@ marker#arrowhead path { fill: var(--text-dim); }
     font-size: 0.7rem;
     color: var(--text-muted);
     margin-left: 60px;
+}
+.cheatsheet-details {
+    font-size: 0.7rem;
+    line-height: 1.4;
+    color: var(--text-muted);
+    margin: 3px 0 0 60px;
+    opacity: 0.9;
+}
+.cheatsheet-example {
+    font-size: 0.68rem;
+    color: var(--text-dim);
+    margin: 4px 0 0 60px;
+}
+.cheatsheet-example code {
+    font-family: var(--font-mono);
+    color: var(--teal);
+}
+.cheatsheet-example__label {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
 }
 
 /* -- Memory Viewer Panel ------------------------------------------- */

@@ -83,7 +83,7 @@ ALL_DECODERS = [
 # Ports each decoder legitimately adds ON TOP of the contract.
 EXTRA_PORTS = {
     RISCVDecoder: {"instr_in", "opcode", "funct3", "funct7"},
-    ARMDecoder:   {"instr_in", "sets_flags"},
+    ARMDecoder:   {"instr_in", "sets_flags", "branch_compare"},
     X86Decoder:   {"instr_in", "pc_in", "instr_len", "write_flags"},
 }
 
@@ -841,6 +841,7 @@ def test_arm_subs_sets_flags_and_still_writes_rd():
     assert out["rd"] == 5
     assert out["alu_op"] == AluOp.SUB
     assert out["sets_flags"] == 1
+    assert out["branch_compare"] == 0
     assert out["reg_write"] == 1
 
 
@@ -852,6 +853,7 @@ def test_arm_cmp_is_subs_to_xzr_and_suppresses_the_register_write():
     assert (out["rs1"], out["rs2"]) == (1, 2)
     assert out["alu_op"] == AluOp.SUB
     assert out["sets_flags"] == 1
+    assert out["branch_compare"] == 0
     assert out["reg_write"] == 0     # <-- the CMP/SUBS discriminator
     assert out["branch"] == 0
 
@@ -1119,6 +1121,7 @@ def test_arm_bcond_condition_mapping(mnemonic, a64_cond, branch_cond, alu_op):
     assert out["mem_read"] == out["mem_write"] == 0
     # B.cond consumes flags latched by a preceding SUBS/CMP; it sets none itself.
     assert out["sets_flags"] == 0
+    assert out["branch_compare"] == 0
 
 
 @pytest.mark.parametrize("cond,name", [
@@ -1129,8 +1132,9 @@ def test_arm_bcond_condition_mapping(mnemonic, a64_cond, branch_cond, alu_op):
     (0xE, "AL"), (0xF, "NV"),
 ])
 def test_arm_unsupported_bcond_is_a_branch_that_is_never_taken(cond, name):
-    """SAFETY: the datapath has no C or V flag, so unsigned/overflow conditions
-    decode to BranchCond.NEVER rather than to a wrong condition.
+    """SAFETY: carry and standalone overflow-condition aliases are outside the
+    supported subset, so they decode to BranchCond.NEVER rather than to a wrong
+    condition.
 
     `branch` still asserts (the instruction IS a branch) but the branch unit
     will never take it.  The ARM assembler refuses to emit these (see
@@ -1167,8 +1171,9 @@ def test_arm_cbz_compares_rt_against_xzr():
     assert out["branch_cond"] == BranchCond.EQ
     assert out["imm"] == 8
     assert out["reg_write"] == 0
-    # CBZ/CBNZ compute their own comparison, so they publish fresh flags.
-    assert out["sets_flags"] == 1
+    # CBZ/CBNZ use their current comparison without writing NZCV flags.
+    assert out["sets_flags"] == 0
+    assert out["branch_compare"] == 1
 
 
 def test_arm_cbnz_only_flips_the_condition():
@@ -1177,7 +1182,8 @@ def test_arm_cbnz_only_flips_the_condition():
     assert bits(word, 24, 24) == 1               # op = 1 selects CBNZ
     assert out["branch_cond"] == BranchCond.NEQ
     assert out["imm"] == u32(-8)
-    assert out["sets_flags"] == 1
+    assert out["sets_flags"] == 0
+    assert out["branch_compare"] == 1
 
     cbz = arm(assemble("arm", "CBZ  X1, -8")[0])
     cbnz = arm(assemble("arm", "CBNZ X1, -8")[0])
@@ -1216,7 +1222,7 @@ def test_arm_br_is_not_modelled():
 
 ARM_CONTROL_PORTS = ("rd", "rs1", "rs2", "imm", "alu_op", "alu_src", "use_pc",
                      "mem_read", "mem_write", "reg_write", "branch", "jal",
-                     "jalr", "sets_flags")
+                     "jalr", "sets_flags", "branch_compare")
 
 
 @pytest.mark.parametrize("word,note", [

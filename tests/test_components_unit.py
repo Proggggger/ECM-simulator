@@ -77,8 +77,22 @@ class TestStandardALU(unittest.TestCase):
         self.assertEqual(self.do(0xFFFF_FFFF, 1, AluOp.ADD), 0)
         self.assertEqual(self.do(0xFFFF_FFFF, 2, AluOp.ADD), 1)
         self.assertEqual(self.do(0x8000_0000, 0x8000_0000, AluOp.ADD), 0)
-        # signed overflow wraps silently (no V flag in this datapath)
+        # Arithmetic still wraps; OF records the signed overflow separately.
         self.assertEqual(self.do(0x7FFF_FFFF, 1, AluOp.ADD), 0x8000_0000)
+
+    def test_add_signed_overflow_boundaries(self):
+        cases = (
+            (0x7FFF_FFFF, 0, 0x7FFF_FFFF, 0),
+            (0x7FFF_FFFF, 1, 0x8000_0000, 1),
+            (0x8000_0000, 0x8000_0000, 0, 1),
+            (0xFFFF_FFFF, 1, 0, 0),
+            (0x8000_0000, 0xFFFF_FFFF, 0x7FFF_FFFF, 1),
+            (0x8000_0000, 1, 0x8000_0001, 0),
+        )
+        for a, b, result, overflow in cases:
+            with self.subTest(a=hex(a), b=hex(b)):
+                self.assertEqual(self.do(a, b, AluOp.ADD), result)
+                self.assertEqual(self.alu["overflow"], overflow)
 
     def test_add_with_negative_operands_as_twos_complement(self):
         neg1 = 0xFFFF_FFFF
@@ -93,6 +107,26 @@ class TestStandardALU(unittest.TestCase):
         self.assertEqual(self.do(0, 1, AluOp.SUB), 0xFFFF_FFFF)
         self.assertEqual(self.do(3, 5, AluOp.SUB), 0xFFFF_FFFE)
         self.assertEqual(self.do(0x8000_0000, 1, AluOp.SUB), 0x7FFF_FFFF)
+
+    def test_sub_signed_overflow_boundaries(self):
+        cases = (
+            (0x7FFF_FFFF, 0xFFFF_FFFF, 0x8000_0000, 1),
+            (0x8000_0000, 1, 0x7FFF_FFFF, 1),
+            (0, 0x7FFF_FFFF, 0x8000_0001, 0),
+            (0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF, 1),
+            (0x8000_0000, 0xFFFF_FFFF, 0x8000_0001, 0),
+            (0xFFFF_FFFF, 1, 0xFFFF_FFFE, 0),
+        )
+        for a, b, result, overflow in cases:
+            with self.subTest(a=hex(a), b=hex(b)):
+                self.assertEqual(self.do(a, b, AluOp.SUB), result)
+                self.assertEqual(self.alu["overflow"], overflow)
+
+    def test_non_add_sub_operations_clear_overflow(self):
+        self.do(0x7FFF_FFFF, 1, AluOp.ADD)
+        self.assertEqual(self.alu["overflow"], 1)
+        self.do(0xFFFF_FFFF, 0x7FFF_FFFF, AluOp.SLT)
+        self.assertEqual(self.alu["overflow"], 0)
 
     # ── logic ───────────────────────────────────────────────────
     def test_and_or_xor(self):
@@ -242,7 +276,8 @@ class TestStandardALU(unittest.TestCase):
     def test_get_state_renders_the_op_name(self):
         self.do(5, 3, AluOp.SUB)
         st = self.alu.get_state()
-        self.assertEqual(st, {"a": 5, "b": 3, "op": "SUB", "result": 2, "zero": 0})
+        self.assertEqual(st, {"a": 5, "b": 3, "op": "SUB", "result": 2,
+                              "zero": 0, "overflow": 0})
 
     def test_get_state_falls_back_to_the_numeric_op(self):
         self.do(0, 0, 19)   # 19..31 are undefined 5-bit op codes
@@ -250,7 +285,8 @@ class TestStandardALU(unittest.TestCase):
 
     def test_conforms_to_the_alu_port_contract(self):
         self.assertIsInstance(self.alu, ALUBase)
-        self.assertEqual(set(ALUBase.ports_spec), {"a", "b", "op", "result", "zero"})
+        self.assertEqual(set(ALUBase.ports_spec),
+                         {"a", "b", "op", "result", "zero", "overflow"})
         self.assertEqual(StandardALU.ports_spec, ALUBase.ports_spec)
 
 
@@ -306,7 +342,7 @@ class TestAluInputMux(unittest.TestCase):
 
 
 # ════════════════════════════════════════════════════════════════════════════
-# Flags register (x86 EFLAGS latch)
+# Flags register (ARM/x86 condition flags)
 # ════════════════════════════════════════════════════════════════════════════
 
 class TestFlagsRegister(unittest.TestCase):
@@ -318,60 +354,73 @@ class TestFlagsRegister(unittest.TestCase):
         self.f.evaluate()
         self.assertEqual(self.f["zero_out"], 0)
         self.assertEqual(self.f["result_out"], 0)
-        self.assertEqual(self.f.get_state(), {"zero": 0, "result": 0, "write_flags": 0})
+        self.assertEqual(self.f["overflow_out"], 0)
+        self.assertEqual(self.f.get_state(),
+                         {"zero": 0, "result": 0, "overflow": 0, "write_flags": 0})
 
     def test_write_flags_passes_the_live_alu_outputs_through(self):
         self.f["alu_zero_in"] = 1
         self.f["alu_result_in"] = 0xABCD
+        self.f["alu_overflow_in"] = 1
         self.f["write_flags"] = 1
         self.f.evaluate()
         self.assertEqual(self.f["zero_out"], 1)
         self.assertEqual(self.f["result_out"], 0xABCD)
+        self.assertEqual(self.f["overflow_out"], 1)
 
     def test_pass_through_happens_before_the_latch_updates(self):
         """evaluate() must not depend on rising_edge() having run first."""
         self.f["alu_zero_in"] = 1
         self.f["alu_result_in"] = 0xABCD
+        self.f["alu_overflow_in"] = 1
         self.f["write_flags"] = 1
         self.f.evaluate()
         self.assertEqual(self.f.get_state()["zero"], 0, "not latched yet")
         self.f.rising_edge()
         self.assertEqual(self.f.get_state(), {"zero": 1, "result": 0xABCD,
-                                              "write_flags": 1})
+                                              "overflow": 1, "write_flags": 1})
 
     def test_a_non_flag_setter_holds_the_last_latched_flags(self):
         self.f["alu_zero_in"] = 1
         self.f["alu_result_in"] = 0xABCD
+        self.f["alu_overflow_in"] = 1
         self.f["write_flags"] = 1
         self.f.evaluate()
         self.f.rising_edge()
-        # Now a Jcc: the ALU is computing something unrelated.
+        # Now a branch: the ALU is computing something unrelated.
         self.f["write_flags"] = 0
         self.f["alu_zero_in"] = 0
         self.f["alu_result_in"] = 0xFFFF
+        self.f["alu_overflow_in"] = 0
         self.f.evaluate()
         self.assertEqual(self.f["zero_out"], 1, "CMP's ZF survives")
         self.assertEqual(self.f["result_out"], 0xABCD)
+        self.assertEqual(self.f["overflow_out"], 1)
 
     def test_rising_edge_is_a_no_op_when_write_flags_is_clear(self):
         self.f["alu_zero_in"] = 1
+        self.f["alu_overflow_in"] = 1
         self.f["write_flags"] = 1
         self.f.rising_edge()
         self.f["alu_zero_in"] = 0
+        self.f["alu_overflow_in"] = 0
         self.f["write_flags"] = 0
         self.f.rising_edge()
         self.assertEqual(self.f.get_state()["zero"], 1)
+        self.assertEqual(self.f.get_state()["overflow"], 1)
 
     def test_a_second_flag_setter_overwrites_the_latch(self):
-        for zero, result in ((1, 0x11), (0, 0x22)):
+        for zero, result, overflow in ((1, 0x11, 1), (0, 0x22, 0)):
             self.f["write_flags"] = 1
             self.f["alu_zero_in"] = zero
             self.f["alu_result_in"] = result
+            self.f["alu_overflow_in"] = overflow
             self.f.evaluate()
             self.f.rising_edge()
         self.f["write_flags"] = 0
         self.f.evaluate()
         self.assertEqual((self.f["zero_out"], self.f["result_out"]), (0, 0x22))
+        self.assertEqual(self.f["overflow_out"], 0)
 
     def test_latches_a_zero_result_not_just_truthy_ones(self):
         self.f["write_flags"] = 1

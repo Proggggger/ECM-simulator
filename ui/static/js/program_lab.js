@@ -1220,17 +1220,18 @@ int main() {
     //  Architecture preview (LayoutEngine, shared with the simulator)
     // ═════════════════════════════════════════════════════════════
     function layoutForModel(model) {
+        const isa = isaSel.value;
         try {
-            if (model === 'single_cycle' && window.getSingleCycleLayout)
-                return window.getSingleCycleLayout();
+            if ((model === 'single_cycle' || model === 'configurable') && window.getSingleCycleLayout)
+                return window.getSingleCycleLayout(isa);
             if (model === 'multicycle' && window.getMulticycleLayout)
-                return window.getMulticycleLayout();
+                return window.getMulticycleLayout(isa);
             if (model === 'pipeline' && window.getPipelineLayout)
-                return window.getPipelineLayout();
+                return window.getPipelineLayout(isa);
             if (model === 'ooo' && window.getOoOLayout)
-                return window.getOoOLayout();
+                return window.getOoOLayout(isa);
             if (model === 'superscalar' && window.getSuperscalarLayout)
-                return window.getSuperscalarLayout(parseInt(lanesSel.value, 10) || 2);
+                return window.getSuperscalarLayout(parseInt(lanesSel.value, 10) || 2, isa);
         } catch (e) {
             console.warn('Layout template error:', e);
         }

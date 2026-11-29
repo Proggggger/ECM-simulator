@@ -99,17 +99,19 @@ def _rob_dispatch_off(rob):
     rob["dispatch_en"] = 0
 
 
-def _rob_complete(rob, tag, value=0, mem_value=0, branch_taken=0):
+def _rob_complete(rob, tag, value=0, mem_value=0, branch_taken=0, overflow=0):
     rob["complete_en"] = 1
     rob["complete_tag"] = tag
     rob["complete_value"] = value
     rob["complete_mem_value"] = mem_value
     rob["complete_branch_taken"] = branch_taken
+    rob["complete_overflow"] = overflow
 
 
 def _rob_complete_off(rob):
     rob["complete_en"] = 0
     rob["complete_branch_taken"] = 0
+    rob["complete_overflow"] = 0
 
 
 def _rs_issue(rs, op=0, src1_ready=1, src1_tag=0, src1_val=0,
@@ -158,6 +160,7 @@ class TestReorderBufferAllocateCompleteCommit:
         assert rob["full"] == 0
         assert rob["dispatch_tag"] == 0
         assert rob["commit_en"] == 0
+        assert rob["commit_overflow"] == 0
         assert rob["store_pending_mask"] == 0
         assert rob["head_ptr"] == 0
 
@@ -229,6 +232,28 @@ class TestReorderBufferAllocateCompleteCommit:
         rob.rising_edge()
         rob.evaluate()
         assert (rob["commit_rd"], rob["commit_value"]) == (2, 0xB)
+
+    def test_overflow_stays_with_its_entry_through_out_of_order_completion(self):
+        rob = ReorderBuffer()
+        for _ in range(2):
+            _rob_dispatch(rob, rd=0, reg_write=0, write_flags=1)
+            _cycle(rob)
+        _rob_dispatch_off(rob)
+
+        _rob_complete(rob, tag=1, value=0x7FFFFFFF, overflow=0)
+        _cycle(rob)
+        _rob_complete_off(rob)
+        _rob_complete(rob, tag=0, value=0x80000000, overflow=1)
+        _cycle(rob)
+        _rob_complete_off(rob)
+
+        rob.evaluate()
+        assert rob["commit_overflow"] == 1
+        assert rob.get_state()["entries"][1]["overflow"] == 0
+        rob.rising_edge()
+        rob.evaluate()
+        assert (rob["commit_write_flags"], rob["commit_overflow"]) == (1, 0)
+        assert rob["commit_value"] == 0x7FFFFFFF
 
     def test_completing_a_load_latches_the_memory_value_not_the_alu_address(self):
         """For a load, complete_value is the ADDRESS; the ROB must keep mem data."""
@@ -1213,8 +1238,10 @@ class TestCommittedFlags:
     def test_flags_start_cleared(self):
         cf = CommittedFlags()
         cf.evaluate()
-        assert (cf["zero_out"], cf["result_out"]) == (0, 0)
-        assert cf.get_state() == {"zero": 0, "result": "0x00000000"}
+        assert (cf["zero_out"], cf["result_out"], cf["overflow_out"]) == (0, 0, 0)
+        assert cf.get_state() == {
+            "zero": 0, "result": "0x00000000", "overflow": 0,
+        }
 
     def test_committing_a_zero_result_sets_the_zero_flag(self):
         cf = CommittedFlags()
@@ -1246,55 +1273,70 @@ class TestCommittedFlags:
         cf = CommittedFlags()
         cf["commit_write_flags"] = 1
         cf["commit_value"] = 5
+        cf["commit_overflow"] = 1
         cf.rising_edge()
+        cf.evaluate()
+        assert (cf["zero_out"], cf["result_out"], cf["overflow_out"]) == (0, 5, 1)
 
         cf["commit_write_flags"] = 0
         cf["commit_value"] = 0          # would set zero if it were latched
+        cf["commit_overflow"] = 0
         for _ in range(3):
             cf.rising_edge()
         cf.evaluate()
-        assert (cf["zero_out"], cf["result_out"]) == (0, 5)
-        assert cf.get_state() == {"zero": 0, "result": "0x00000005"}
+        assert (cf["zero_out"], cf["result_out"], cf["overflow_out"]) == (0, 5, 1)
+        assert cf.get_state() == {
+            "zero": 0, "result": "0x00000005", "overflow": 1,
+        }
 
     def test_the_latest_flag_setter_wins(self):
         cf = CommittedFlags()
-        for value, expect_zero in ((7, 0), (0, 1), (9, 0)):
+        for value, expect_zero, expect_overflow in (
+                (7, 0, 0), (0, 1, 1), (9, 0, 0)):
             cf["commit_write_flags"] = 1
             cf["commit_value"] = value
+            cf["commit_overflow"] = expect_overflow
             cf.rising_edge()
             cf.evaluate()
             assert cf["zero_out"] == expect_zero
             assert cf["result_out"] == value
+            assert cf["overflow_out"] == expect_overflow
 
 
 class TestBranchFlagMux:
 
     def test_select_high_passes_the_self_comparing_branch_inputs(self):
-        """select == the decoder's sets_flags bit: 1 => CBNZ/CBZ comparator."""
+        """select == the decoder's branch_compare bit: 1 => CBNZ/CBZ comparator."""
         mux = BranchFlagMux()
-        mux["a_zero"], mux["a_result"] = 1, 0xAAA
-        mux["b_zero"], mux["b_result"] = 0, 0xBBB
+        mux["a_zero"], mux["a_result"], mux["a_overflow"] = 1, 0xAAA, 1
+        mux["b_zero"], mux["b_result"], mux["b_overflow"] = 0, 0xBBB, 0
         mux["select"] = 1
         mux.evaluate()
-        assert (mux["zero_out"], mux["result_out"]) == (1, 0xAAA)
-        assert mux.get_state() == {"select": 1, "zero": 1, "result": "0x00000aaa"}
+        assert (mux["zero_out"], mux["result_out"], mux["overflow_out"]) == (1, 0xAAA, 1)
+        assert mux.get_state() == {
+            "select": 1, "zero": 1, "result": "0x00000aaa", "overflow": 1,
+        }
 
     def test_select_low_passes_the_committed_flags(self):
         mux = BranchFlagMux()
-        mux["a_zero"], mux["a_result"] = 1, 0xAAA
-        mux["b_zero"], mux["b_result"] = 0, 0xBBB
+        mux["a_zero"], mux["a_result"], mux["a_overflow"] = 1, 0xAAA, 0
+        mux["b_zero"], mux["b_result"], mux["b_overflow"] = 0, 0xBBB, 1
         mux["select"] = 0
         mux.evaluate()
-        assert (mux["zero_out"], mux["result_out"]) == (0, 0xBBB)
-        assert mux.get_state() == {"select": 0, "zero": 0, "result": "0x00000bbb"}
+        assert (mux["zero_out"], mux["result_out"], mux["overflow_out"]) == (0, 0xBBB, 1)
+        assert mux.get_state() == {
+            "select": 0, "zero": 0, "result": "0x00000bbb", "overflow": 1,
+        }
 
     def test_the_mux_is_purely_combinational(self):
         mux = BranchFlagMux()
-        mux["a_zero"], mux["b_zero"] = 1, 0
-        for select, expected in ((1, 1), (0, 0), (1, 1)):
+        mux["a_zero"], mux["a_overflow"] = 1, 1
+        mux["b_zero"], mux["b_overflow"] = 0, 0
+        for select, expected_zero, expected_overflow in ((1, 1, 1), (0, 0, 0), (1, 1, 1)):
             mux["select"] = select
             mux.evaluate()
-            assert mux["zero_out"] == expected
+            assert mux["zero_out"] == expected_zero
+            assert mux["overflow_out"] == expected_overflow
 
 
 class TestPcOperandSelect:
@@ -1926,6 +1968,7 @@ class TestEX_MEM:
         reg = EX_MEM()
         reg["flags_zero_in"] = 1
         reg["flags_result_in"] = 0x30
+        reg["flags_overflow_in"] = 1
         reg["branch_in"] = 1
         reg["valid_in"] = 1
         reg.rising_edge()
@@ -1933,10 +1976,12 @@ class TestEX_MEM:
         # A younger flag-writer now drives the INPUT ports...
         reg["flags_zero_in"] = 0
         reg["flags_result_in"] = 0xFF
+        reg["flags_overflow_in"] = 0
         reg.evaluate()
         # ...but the latched outputs still belong to the branch.
         assert reg["flags_zero_out"] == 1
         assert reg["flags_result_out"] == 0x30
+        assert reg["flags_overflow_out"] == 1
 
     def test_flush_clears_the_stage(self):
         reg = EX_MEM()

@@ -45,7 +45,7 @@ On Windows without `python3`, use `python` or `venv/Scripts/python.exe`.
 | `sim/components/` | Hardware blocks by family: `alu/`, `branch/` (+ predictors), `devices/` (MMIO bank + bus), `fetch/`, `memory/` (+ `cache/`), `multicycle/`, `pipeline/`, `ooo/`, `regfile/`, `superscalar/`, `writeback/` |
 | `sim/isa/<isa>/` | Per-ISA `config.py`, `constants.py`, `decoder_component.py`, and `presets/<model>.py` (each exports `build()`) |
 | `sim/compiler/` | Core-C lexer → parser → AST → per-ISA codegen (`codegen/riscv.py`, `arm.py`, `x86.py`) |
-| `sim/assembler/` | Two-pass per-ISA assemblers + `cheatsheet.py` |
+| `sim/assembler/` | Two-pass per-ISA assemblers + `cheatsheet.py` + translatable help in `locales/` |
 | `sim/harness.py` | Canonical programmatic entry (`simulate`, `build_cpu`, `compile_and_simulate`) and CLI |
 | `sim/runner_v2.py` | Tick loop, per-cycle snapshots, stable-state completion detection |
 | `api/app.py` | Module-level Flask `app`; all HTTP routes; gunicorn target |
@@ -124,7 +124,13 @@ From `sim/component/base.py` and `wire.py`:
    only if genuinely new).
 3. Encode it: `sim/assembler/<isa>.py` (`_encode` + opcode tables). For x86 also
    update `_estimate_instruction_size` — it **must** agree with `_encode`.
-4. Cheat sheet: `sim/assembler/cheatsheet.py`.
+4. Cheat sheet: add the language-neutral entry to `sim/assembler/cheatsheet.py`
+   and its prose to **every shipped locale** — both
+   `sim/assembler/locales/en.json` and `sim/assembler/locales/uk.json` must
+   cover each instruction's `description`/`details` (the locale suite enforces
+   this). Adding a *new* language needs only a drop-in `locales/<code>.json`
+   whose `meta` block is its config — see `sim/assembler/locales/README.md`;
+   missing keys fall back to English.
 5. Tests: decoder suite + assembler round-trip (`tests/test_decoders_*.py`,
    `tests/test_assembler_roundtrip.py`). If Core-C should emit it, extend the
    compiler (below).

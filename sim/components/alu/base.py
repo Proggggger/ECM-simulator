@@ -9,6 +9,7 @@ class ALUBase(ComponentBase):
         "a":      Port(32, "in",  "Operand A"),
         "b":      Port(32, "in",  "Operand B"),
         "op":     Port(5,  "in",  "Operation code"),
-        "result": Port(32, "out", "Result"),
-        "zero":   Port(1,  "out", "Zero flag"),
+        "result":   Port(32, "out", "Result"),
+        "zero":     Port(1,  "out", "Zero flag"),
+        "overflow": Port(1,  "out", "Signed overflow flag"),
     }

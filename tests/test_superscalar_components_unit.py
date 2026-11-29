@@ -972,6 +972,7 @@ class TestWideEX_MEM:
         reg = WideEX_MEM(num_lanes=num_lanes)
         for i in range(num_lanes):
             reg[f"alu_result_in_{i}"] = 0x50 + i
+            reg[f"alu_overflow_in_{i}"] = i
             reg[f"rd_in_{i}"] = 6 + i
             reg[f"pc_in_{i}"] = 0x60 + i * 4
             reg[f"valid_in_{i}"] = 1
@@ -982,6 +983,7 @@ class TestWideEX_MEM:
         reg.rising_edge()
         reg.evaluate()
         assert [reg[f"alu_result_out_{i}"] for i in range(2)] == [0x50, 0x51]
+        assert [reg[f"alu_overflow_out_{i}"] for i in range(2)] == [0, 1]
         assert [reg[f"valid_{i}"] for i in range(2)] == [1, 1]
         assert reg.get_state()["lane_1"] == {
             "pc": "0x00000064", "rd": 7, "alu_result": 0x51, "valid": "VALID"}
@@ -1126,8 +1128,9 @@ class TestWideFlagsSelect:
     def test_no_flag_setter_drives_nothing(self):
         sel = WideFlagsSelect(num_lanes=3)
         sel.evaluate()
-        assert (sel["write_flags_out"], sel["alu_zero_out"], sel["alu_result_out"]) == (0, 0, 0)
-        assert sel.get_state() == {"write_flags": 0, "zero": 0}
+        assert (sel["write_flags_out"], sel["alu_zero_out"],
+                sel["alu_result_out"], sel["alu_overflow_out"]) == (0, 0, 0, 0)
+        assert sel.get_state() == {"write_flags": 0, "zero": 0, "overflow": 0}
 
     @pytest.mark.parametrize("lane", [0, 1, 2])
     def test_a_lone_flag_setter_in_any_lane_drives_the_flags_register(self, lane):
@@ -1135,10 +1138,12 @@ class TestWideFlagsSelect:
         sel[f"write_flags_{lane}"] = 1
         sel[f"alu_zero_{lane}"] = 1
         sel[f"alu_result_{lane}"] = 0x33
+        sel[f"alu_overflow_{lane}"] = 1
         sel.evaluate()
         assert sel["write_flags_out"] == 1
         assert sel["alu_zero_out"] == 1
         assert sel["alu_result_out"] == 0x33
+        assert sel["alu_overflow_out"] == 1
 
     def test_the_youngest_flag_setter_in_the_group_wins(self):
         """Lane order is program order, so the highest-index setter is latest."""
@@ -1146,12 +1151,15 @@ class TestWideFlagsSelect:
         sel["write_flags_0"] = 1
         sel["alu_zero_0"] = 1
         sel["alu_result_0"] = 0
+        sel["alu_overflow_0"] = 0
         sel["write_flags_2"] = 1
         sel["alu_zero_2"] = 0
         sel["alu_result_2"] = 0x55
+        sel["alu_overflow_2"] = 1
         sel.evaluate()
         assert (sel["alu_zero_out"], sel["alu_result_out"]) == (0, 0x55)
-        assert sel.get_state() == {"write_flags": 1, "zero": 0}
+        assert sel["alu_overflow_out"] == 1
+        assert sel.get_state() == {"write_flags": 1, "zero": 0, "overflow": 1}
 
     def test_squashed_lanes_carry_write_flags_low_and_are_ignored(self):
         sel = WideFlagsSelect(num_lanes=3)
@@ -1161,8 +1169,10 @@ class TestWideFlagsSelect:
         sel["write_flags_2"] = 0        # squashed lane: bubble
         sel["alu_zero_2"] = 0
         sel["alu_result_2"] = 0x55
+        sel["alu_overflow_2"] = 1
         sel.evaluate()
         assert (sel["alu_zero_out"], sel["alu_result_out"]) == (1, 0)
+        assert sel["alu_overflow_out"] == 0
 
     @pytest.mark.parametrize("n", LANE_WIDTHS)
     def test_the_last_lane_always_wins_at_every_width(self, n):
@@ -1170,8 +1180,10 @@ class TestWideFlagsSelect:
         for i in range(n):
             sel[f"write_flags_{i}"] = 1
             sel[f"alu_result_{i}"] = 0x10 + i
+            sel[f"alu_overflow_{i}"] = i % 2
         sel.evaluate()
         assert sel["alu_result_out"] == 0x10 + (n - 1)
+        assert sel["alu_overflow_out"] == (n - 1) % 2
 
 
 # ═══════════════════════════════════════════════════════════════════

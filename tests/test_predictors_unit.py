@@ -1024,10 +1024,27 @@ class TestBranchResolutionConditions:
         (BranchCond.GT, 0, 1, 0),              # equal is not greater
         (BranchCond.GT, 0xFFFF_FFFF, 0, 0),
     ])
-    def test_sub_mode_reads_the_sign_of_the_alu_result(self, cond, alu_result,
-                                                       zero, expected):
+    def test_sub_mode_without_overflow_reads_the_sign_of_the_alu_result(
+            self, cond, alu_result, zero, expected):
         unit = resolve("sub", pc=0, pc4=4, imm=8, branch=1, branch_cond=cond,
                        alu_result=alu_result, alu_zero=zero)
+        assert unit["branch_taken"] == expected
+
+    @pytest.mark.parametrize("cond,alu_result,overflow,expected", [
+        (BranchCond.LT, 0x8000_0000, 1, 0),   # INT_MAX - (-1): not less
+        (BranchCond.GE, 0x8000_0000, 1, 1),
+        (BranchCond.LE, 0x8000_0000, 1, 0),
+        (BranchCond.GT, 0x8000_0000, 1, 1),
+        (BranchCond.LT, 0x7FFF_FFFF, 1, 1),   # INT_MIN - 1: less
+        (BranchCond.GE, 0x7FFF_FFFF, 1, 0),
+        (BranchCond.LE, 0x7FFF_FFFF, 1, 1),
+        (BranchCond.GT, 0x7FFF_FFFF, 1, 0),
+        (BranchCond.LT, 0x7FFF_FFFF, 0, 0),   # INT_MIN - (-1): not less
+    ])
+    def test_sub_mode_uses_sign_xor_overflow(self, cond, alu_result,
+                                             overflow, expected):
+        unit = resolve("sub", pc=0, pc4=4, imm=8, branch=1, branch_cond=cond,
+                       alu_result=alu_result, alu_overflow=overflow)
         assert unit["branch_taken"] == expected
 
     def test_compare_mode_is_validated(self):

@@ -221,7 +221,9 @@ Single-cycle and configurable models take **precise interrupts** (the fetch unit
 redirects to the vector, saving the interrupted PC; a store to `RET` restores
 it). One interrupt is in service at a time — no nesting. All other models poll
 the same registers and never take an interrupt, so interrupt code should also
-work as a polling loop if it must run everywhere.
+work as a polling loop if it must run everywhere. On x86 the variable-length
+`X86Fetch` has no interrupt ports at all, so even `single_cycle`/`configurable`
+x86 poll; `programs/x86/devices/timer_poll.asm` is that form of the timer demo.
 
 > A tight `BEQ x0, x0, loop` blocks interrupt acceptance forever, because a taken
 > branch has priority at the clock edge. Put a `NOP` (or any non-branch
@@ -266,10 +268,8 @@ declared finished after 64 quiet cycles.
 | `programs/rv32e/devices/*.asm` | the same ten demos on the 16-register RV32E profile |
 | `programs/rv32im/devices/*.asm` | the same ten demos on RV32IM |
 | `programs/rv32em/devices/*.asm` | the same ten demos on RV32EM |
-| `programs/arm/devices/seg7_counter.asm` | same counter on AArch64 |
-| `programs/arm/devices/keyboard_text.asm` | AArch64 keyboard echo on the text layer |
-| `programs/x86/devices/seg7_counter.asm` | same counter on IA-32 |
-| `programs/x86/devices/keyboard_text.asm` | IA-32 keyboard echo on the text layer |
+| `programs/arm/devices/*.asm` | all ten demos on AArch64; `infinite_bands` drifts an additive colour ramp because the subset has no shift/multiply |
+| `programs/x86/devices/*.asm` | all ten demos on IA-32; the timer demo is `timer_poll` (X86Fetch has no interrupt ports) |
 | `programs/c/devices_seg7_counter.c` | Core-C: count 0–15 through `poke()` |
 | `programs/c/devices_buttons_seg7.c` | Core-C: held button mask -> SEG7 |
 | `programs/c/devices_keyboard_echo.c` | Core-C: `peek()`/ACK loop, echo both nibbles per key |
@@ -279,12 +279,15 @@ declared finished after 64 quiet cycles.
 
 All bounded RISC-V demos are parity-checked across the six execution models:
 with the same input script they commit identical registers and data memory, and
-identical device state. The two infinite demos (`infinite_bands`,
-`sprite_buttons`) are smoke-tested on every model instead — they never settle,
-so a fixed cycle count retires a different number of instructions per model and
-their device state is pinned per model, not across models. The timer demo's IRQ
-counts are the exception by design — only `single_cycle`/`configurable` take
-interrupts. The compiled Core-C demos run on
+identical device state. The deterministic ARM and x86 demos are additionally
+checked against the RISC-V state on `single_cycle` — identical registers, empty
+RAM, and the same incremental framebuffer hash. The two infinite demos
+(`infinite_bands`, `sprite_buttons`) are smoke-tested on every model instead —
+they never settle, so a fixed cycle count retires a different number of
+instructions per model and their device state is pinned per model, not across
+models. The timer demo's IRQ counts are the exception by design — only
+`single_cycle`/`configurable` take interrupts, and x86 polls even there. The
+compiled Core-C demos run on
 every ISA profile and are parity-checked on
 `single_cycle`/`multicycle`/`configurable`/`pipeline` (compiled RISC-V/ARM code
 inherits the documented OoO link-register gap, so `ooo` is out of scope there).

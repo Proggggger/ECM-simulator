@@ -316,6 +316,23 @@ int main() {
         return p.value;
     }
 
+    function snapshot() {
+        return {
+            cSource: lastCSource,
+            compiledAsm: lastCompiledAsm,
+            activeStage,
+        };
+    }
+
+    function restore(state) {
+        if (!state || typeof state !== 'object') return;
+        lastCSource = typeof state.cSource === 'string' ? state.cSource : null;
+        lastCompiledAsm = typeof state.compiledAsm === 'string' ? state.compiledAsm : null;
+        if (['source', 'tokens', 'ast', 'asm'].includes(state.activeStage)) {
+            activeStage = state.activeStage;
+        }
+    }
+
     function init() {
         if (initialized) return;
         initialized = true;
@@ -328,5 +345,5 @@ int main() {
     }
 
     window.CompilerTab = { init, onEnterMode, onLeaveMode, compileAndRun,
-                           loadSource, sourceIdentity };
+                           loadSource, sourceIdentity, snapshot, restore };
 })();

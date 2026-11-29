@@ -95,6 +95,7 @@ def build(
     # ── Flags Register (x86-specific) ─────────────────────────────
     b.wire("alu.zero",               "flags_reg.alu_zero_in")
     b.wire("alu.result",             "flags_reg.alu_result_in")
+    b.wire("alu.overflow",           "flags_reg.alu_overflow_in")
     b.wire("decode.write_flags",     "flags_reg.write_flags")
 
     # ── Data Memory ───────────────────────────────────────────────
@@ -130,6 +131,7 @@ def build(
     b.wire("decode.jalr",            "branch.jalr")
     b.wire("flags_reg.zero_out",     "branch.alu_zero")
     b.wire("flags_reg.result_out",   "branch.alu_result")
+    b.wire("flags_reg.overflow_out", "branch.alu_overflow")
     b.wire("branch.next_pc",         "fetch.next_pc")
 
     if not configurable:

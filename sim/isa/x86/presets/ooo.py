@@ -152,6 +152,7 @@ def build(
     b.wire("rs.exec_valid",          "rob.complete_en")
     b.wire("rs.exec_rob_tag",        "rob.complete_tag")
     b.wire("alu.result",             "rob.complete_value")
+    b.wire("alu.overflow",           "rob.complete_overflow")
     b.wire("dmem.rdata",             "rob.complete_mem_value")
     b.wire("rs.exec_valid",          "rs.cdb_en")
     b.wire("rs.exec_rob_tag",        "rs.cdb_tag")
@@ -175,6 +176,7 @@ def build(
     # ── Committed flags (latched at ROB commit, in program order) ───
     b.wire("rob.commit_write_flags", "committed_flags.commit_write_flags")
     b.wire("rob.commit_value",       "committed_flags.commit_value")
+    b.wire("rob.commit_overflow",    "committed_flags.commit_overflow")
 
     # ── Branch Resolution (uses committed flags, not raw ALU) ───────
     # The branch is held (fetch stalled) until the ROB drains, so the most
@@ -189,6 +191,7 @@ def build(
     b.wire("decode.jalr",            "branch.jalr")
     b.wire("committed_flags.zero_out",   "branch.alu_zero")
     b.wire("committed_flags.result_out", "branch.alu_result")
+    b.wire("committed_flags.overflow_out", "branch.alu_overflow")
     b.wire("rob.empty",              "branch.rob_empty")
     b.wire("branch.stall",           "fetch.stall")
 

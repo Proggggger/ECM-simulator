@@ -11,6 +11,7 @@ from sim.components.regfile.standard import StandardRegisterFile
 from sim.components.alu.standard import StandardALU
 from sim.components.alu.input_mux import AluInputMux
 from sim.components.alu.flags_register import FlagsRegister
+from sim.components.ooo.branch_flag_mux import BranchFlagMux
 from sim.components.branch.unit import BranchResolutionUnit
 from sim.components.branch.predictors.no_predict import NoPrediction
 from sim.components.writeback.standard import WritebackUnit
@@ -41,6 +42,7 @@ def build(program: list[int], branch_predictor=None, dmem=None, alu=None):
     b.add("alu_mux",     AluInputMux())
     b.add("alu",         alu)
     b.add("flags_reg",   FlagsRegister())
+    b.add("flag_mux",    BranchFlagMux())
     b.add("ex_mem",      EX_MEM())
     b.add("branch",      BranchResolutionUnit(compare_mode="sub"))
     b.add("dmem",        dmem)
@@ -52,7 +54,7 @@ def build(program: list[int], branch_predictor=None, dmem=None, alu=None):
         "if_id", "id_ex", "ex_mem", "mem_wb", "wb",
         "fetch", "imem",
         "decode", "regfile", "hazard_det",
-        "forwarding", "alu_mux", "alu", "flags_reg",
+        "forwarding", "alu_mux", "alu", "flags_reg", "flag_mux",
         "branch", "dmem", "bpred",
     ])
 
@@ -84,7 +86,8 @@ def build(program: list[int], branch_predictor=None, dmem=None, alu=None):
     b.wire("decode.mem_write",      "id_ex.mem_write_in")
     b.wire("decode.reg_write",      "id_ex.reg_write_in")
     b.wire("decode.branch",         "id_ex.branch_in")
-    b.wire("decode.branch_cond",    "id_ex.branch_cond_in")
+    b.wire("decode.branch_compare",  "id_ex.branch_compare_in")
+    b.wire("decode.branch_cond",     "id_ex.branch_cond_in")
     b.wire("decode.jal",            "id_ex.jal_in")
     b.wire("decode.jalr",           "id_ex.jalr_in")
     b.wire("decode.wb_sel",         "id_ex.wb_sel_in")
@@ -113,6 +116,7 @@ def build(program: list[int], branch_predictor=None, dmem=None, alu=None):
     # Flags register (ARM condition codes for B.cond)
     b.wire("alu.zero",              "flags_reg.alu_zero_in")
     b.wire("alu.result",            "flags_reg.alu_result_in")
+    b.wire("alu.overflow",          "flags_reg.alu_overflow_in")
     b.wire("id_ex.write_flags_out", "flags_reg.write_flags")
 
     b.wire("alu.result",            "ex_mem.alu_result_in")
@@ -139,13 +143,21 @@ def build(program: list[int], branch_predictor=None, dmem=None, alu=None):
     b.wire("ex_mem.branch_cond_out","branch.branch_cond")
     b.wire("ex_mem.jal_out",        "branch.jal")
     b.wire("ex_mem.jalr_out",       "branch.jalr")
-    # Pipeline the flags WITH the branch (see x86 pipeline preset): the
-    # condition captured at the branch's own EX cycle travels through EX/MEM,
-    # immune to younger flag-writers (ADDS/SUBS) reaching EX before resolve.
-    b.wire("flags_reg.zero_out",    "ex_mem.flags_zero_in")
-    b.wire("flags_reg.result_out",  "ex_mem.flags_result_in")
-    b.wire("ex_mem.flags_zero_out", "branch.alu_zero")
+    # Select the comparison in EX, then pipeline it with the branch so younger
+    # flag writers cannot change a pending B.cond or clobber CBZ/CBNZ state.
+    b.wire("id_ex.branch_compare_out", "flag_mux.select")
+    b.wire("alu.zero",                 "flag_mux.a_zero")
+    b.wire("alu.result",               "flag_mux.a_result")
+    b.wire("alu.overflow",             "flag_mux.a_overflow")
+    b.wire("flags_reg.zero_out",       "flag_mux.b_zero")
+    b.wire("flags_reg.result_out",     "flag_mux.b_result")
+    b.wire("flags_reg.overflow_out",   "flag_mux.b_overflow")
+    b.wire("flag_mux.zero_out",        "ex_mem.flags_zero_in")
+    b.wire("flag_mux.result_out",      "ex_mem.flags_result_in")
+    b.wire("flag_mux.overflow_out",    "ex_mem.flags_overflow_in")
+    b.wire("ex_mem.flags_zero_out",  "branch.alu_zero")
     b.wire("ex_mem.flags_result_out","branch.alu_result")
+    b.wire("ex_mem.flags_overflow_out", "branch.alu_overflow")
     b.wire("branch.next_pc",        "fetch.next_pc")
     b.wire("branch.mispredict",     "fetch.branch_taken")
     b.wire("hazard_det.stall",      "fetch.stall")

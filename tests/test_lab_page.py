@@ -46,6 +46,34 @@ class TestLabPage(unittest.TestCase):
         lab = self.client.get("/lab").get_data(as_text=True)
         self.assertIn(f'href="{index_url}"', lab)
 
+    def test_simulator_lab_link_saves_navigation_state(self):
+        body = self.client.get("/").get_data(as_text=True)
+        self.assertIn('id="btn-lab"', body)
+        with open(os.path.join(ROOT, "ui", "static", "js", "cpu_simulator.js")) as f:
+            js = f.read()
+        for token in ("cpu_sim_nav_state_v1", "sessionStorage.setItem",
+                      "pagehide", "runFiniteSimulation"):
+            self.assertIn(token, js)
+
+    def test_explicit_lab_handoff_overrides_saved_simulator_state(self):
+        body = self.client.get("/").get_data(as_text=True)
+        self.assertIn("window.__labHandoffActive = true", body)
+        with open(os.path.join(ROOT, "ui", "static", "js", "cpu_simulator.js")) as f:
+            js = f.read()
+        self.assertIn("sessionStorage.removeItem(NAV_STATE_KEY)", js)
+
+    def test_simulator_flag_panel_exposes_signed_overflow(self):
+        body = self.client.get("/").get_data(as_text=True)
+        for element_id in ("flags-section", "flags-title", "flags-panel"):
+            self.assertIn(f'id="{element_id}"', body)
+        with open(os.path.join(ROOT, "ui", "static", "js", "cpu_simulator.js")) as f:
+            js = f.read()
+        for token in ("state.committed_flags || state.flags_reg",
+                      "const overflow = Number(flags.overflow)",
+                      "name: 'OF', on: overflow", "name: 'V', on: overflow",
+                      "name: 'CF', on: null", "name: 'C', on: null"):
+            self.assertIn(token, js)
+
     def test_page_cross_links_resolve(self):
         """Whatever url_for picked, the emitted links must actually serve."""
         with app.test_request_context():

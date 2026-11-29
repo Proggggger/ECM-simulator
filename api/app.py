@@ -14,7 +14,7 @@ POST /assemble            -> assemble text to hex program
 POST /compile             -> compile Core-C source to assembly + program
 GET  /compiler/examples   -> catalog of Core-C sample programs
 GET  /compiler/examples/<name> -> content of a single Core-C sample
-GET  /cheatsheet/<isa>    -> instruction cheatsheet data
+GET  /cheatsheet/<isa>    -> instruction help (optional ?lang=<code>)
 GET  /examples            -> catalog of loadable example programs
 GET  /examples/<path>     -> content of a single example file
 """
@@ -45,7 +45,7 @@ from sim.harness import PRESETS, ISA_CONFIGS, PREDICTOR_CLASSES
 
 # ── Assembler ────────────────────────────────────────────────────
 from sim.assembler import assemble
-from sim.assembler.cheatsheet import get_cheatsheet
+from sim.assembler.cheatsheet import get_help, UnknownLanguageError
 
 # ── Core-C compiler ──────────────────────────────────────────────
 from sim.compiler import compile_c
@@ -1330,16 +1330,18 @@ def get_c_example(name):
 
 @app.route("/cheatsheet/<isa_name>")
 def cheatsheet(isa_name: str):
-    """Return instruction cheatsheet for the given ISA."""
+    """Instruction help for an ISA, localized via ``?lang=<code>``.
+
+    Unknown ISAs are 404; malformed or not-installed language codes are 400.
+    """
+    lang = request.args.get("lang")
     try:
-        data = get_cheatsheet(isa_name)
+        data = get_help(isa_name, lang)
+    except UnknownLanguageError as exc:
+        return jsonify({"error": str(exc)}), 400
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 404
-
-    return jsonify({
-        "isa": isa_name,
-        "instructions": data,
-    })
+    return jsonify(data)
 
 
 # ── Example programs ─────────────────────────────────────────────

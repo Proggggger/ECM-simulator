@@ -21,7 +21,8 @@
 
 /* global window */
 
-function getSuperscalarLayout(numLanes) {
+function getSuperscalarLayout(numLanes, isa) {
+    const isArm = isa === 'arm';
     numLanes = Math.max(1, Math.min(numLanes || 2, 6));
 
     // ── Dimensions ───────────────────────────────────────────────
@@ -46,7 +47,8 @@ function getSuperscalarLayout(numLanes) {
     const lanesBottom = laneY(numLanes);
     const SHARED_ROW_Y = lanesBottom + 10;  // shared components row (regfile, dmem below lanes)
     const SHARED_H = 55;
-    const CONTROL_Y = SHARED_ROW_Y + SHARED_H + 58;
+    const FLAGS_Y = SHARED_ROW_Y + SHARED_H + 8;
+    const CONTROL_Y = isArm ? FLAGS_Y + 62 : SHARED_ROW_Y + SHARED_H + 58;
 
     const BAR_H = lanesBottom - LANES_TOP + SHARED_H + 20;  // pipeline bars span all lanes + shared
 
@@ -150,6 +152,10 @@ function getSuperscalarLayout(numLanes) {
                 branch:   { side: 'bottom', offset: 0.2 },
             },
         };
+        if (isArm) {
+            components[decId].ports.sets_flags = { side: 'bottom', offset: 0.65 };
+            components[decId].ports.branch_compare = { side: 'bottom', offset: 0.8 };
+        }
 
         // IF/ID -> Decoder
         wires.push({
@@ -183,6 +189,7 @@ function getSuperscalarLayout(numLanes) {
                 op:     { side: 'top',   offset: 0.5 },
                 result: { side: 'right', offset: 0.35 },
                 zero:   { side: 'right', offset: 0.7 },
+                overflow: { side: 'right', offset: 0.9 },
             },
         };
 
@@ -217,6 +224,12 @@ function getSuperscalarLayout(numLanes) {
                 const frac = (n + 0.5) / numLanes * 0.85 + 0.05;
                 ports[`data_in_${n}`]  = { side: 'left',  offset: frac };
                 ports[`data_out_${n}`] = { side: 'right', offset: frac };
+                if (isArm) {
+                    ports[`write_flags_in_${n}`] = { side: 'top', offset: frac };
+                    ports[`write_flags_out_${n}`] = { side: 'bottom', offset: frac };
+                    ports[`branch_compare_in_${n}`] = { side: 'top', offset: frac };
+                    ports[`branch_compare_out_${n}`] = { side: 'bottom', offset: frac };
+                }
             }
             ports.stall = { side: 'top',    offset: 0.5 };
             ports.flush = { side: 'bottom', offset: 0.5 };
@@ -234,6 +247,14 @@ function getSuperscalarLayout(numLanes) {
             from: `id_ex.data_out_${n}`, to: `alu_mux_${n}.rs1_data`,
             path: 'manhattan', style: 'data',
         });
+        if (isArm) {
+            wires.push(
+                { from: `decode_${n}.sets_flags`, to: `id_ex.write_flags_in_${n}`, path: 'manhattan', style: 'control' },
+                { from: `decode_${n}.branch_compare`, to: `id_ex.branch_compare_in_${n}`, path: 'manhattan', style: 'control' },
+                { from: `id_ex.write_flags_out_${n}`, to: `ex_mem.write_flags_in_${n}`, path: 'manhattan', style: 'control' },
+                { from: `id_ex.branch_compare_out_${n}`, to: `ex_mem.branch_compare_in_${n}`, path: 'manhattan', style: 'control' },
+            );
+        }
     }
 
     // ================================================================ //
@@ -246,19 +267,43 @@ function getSuperscalarLayout(numLanes) {
             const ports = {};
             for (let n = 0; n < numLanes; n++) {
                 const frac = (n + 0.5) / numLanes * 0.85 + 0.05;
-                ports[`result_in_${n}`]  = { side: 'left',  offset: frac };
-                ports[`result_out_${n}`] = { side: 'right', offset: frac };
+                ports[`alu_result_in_${n}`]  = { side: 'left',  offset: frac };
+                ports[`alu_result_out_${n}`] = { side: 'right', offset: frac };
+                ports[`alu_zero_in_${n}`]    = { side: 'left',  offset: frac };
+                ports[`alu_zero_out_${n}`]   = { side: 'right', offset: frac };
+                if (isArm) {
+                    ports[`alu_overflow_in_${n}`]  = { side: 'left',  offset: frac };
+                    ports[`alu_overflow_out_${n}`] = { side: 'right', offset: frac };
+                    ports[`write_flags_in_${n}`]   = { side: 'left',  offset: frac };
+                    ports[`write_flags_out_${n}`]  = { side: 'right', offset: frac };
+                    ports[`branch_compare_in_${n}`]  = { side: 'left',  offset: frac };
+                    ports[`branch_compare_out_${n}`] = { side: 'right', offset: frac };
+                }
             }
+            ports.pc_out_0 = { side: 'right', offset: 0.55 };
+            ports.pc4_out_0 = { side: 'right', offset: 0.62 };
+            ports.imm_out_0 = { side: 'right', offset: 0.68 };
+            ports.rs1_data_out_0 = { side: 'right', offset: 0.74 };
+            ports.branch_out_0 = { side: 'right', offset: 0.91 };
+            ports.branch_cond_out_0 = { side: 'right', offset: 0.93 };
+            ports.jal_out_0 = { side: 'right', offset: 0.95 };
+            ports.jalr_out_0 = { side: 'right', offset: 0.97 };
             ports.flush = { side: 'bottom', offset: 0.5 };
             return ports;
         })(),
     };
 
     for (let n = 0; n < numLanes; n++) {
-        wires.push({
-            from: `alu_${n}.result`, to: `ex_mem.result_in_${n}`,
-            path: 'manhattan', style: 'data',
-        });
+        wires.push(
+            { from: `alu_${n}.result`, to: `ex_mem.alu_result_in_${n}`, path: 'manhattan', style: 'data' },
+            { from: `alu_${n}.zero`, to: `ex_mem.alu_zero_in_${n}`, path: 'manhattan', style: 'data' },
+        );
+        if (isArm) {
+            wires.push({
+                from: `alu_${n}.overflow`, to: `ex_mem.alu_overflow_in_${n}`,
+                path: 'manhattan', style: 'data', label: 'OF',
+            });
+        }
     }
 
     // ================================================================ //
@@ -277,7 +322,7 @@ function getSuperscalarLayout(numLanes) {
     };
 
     wires.push({
-        from: 'ex_mem.result_out_0', to: 'dmem.addr',
+        from: 'ex_mem.alu_result_out_0', to: 'dmem.addr',
         path: 'manhattan', style: 'data', label: 'addr (lane 0)',
     });
 
@@ -301,7 +346,7 @@ function getSuperscalarLayout(numLanes) {
     // EX/MEM -> MEM/WB pass-through, DMem -> MEM/WB lane 0
     for (let n = 0; n < numLanes; n++) {
         wires.push({
-            from: `ex_mem.result_out_${n}`, to: `mem_wb.data_in_${n}`,
+            from: `ex_mem.alu_result_out_${n}`, to: `mem_wb.data_in_${n}`,
             path: [
                 [barX(2) + BAR_W, LANES_TOP + BAR_H * ((n + 0.5) / numLanes * 0.85 + 0.05)],
                 [barX(2) + BAR_W + 8 + n * 3, LANES_TOP + BAR_H * ((n + 0.5) / numLanes * 0.85 + 0.05)],
@@ -357,26 +402,119 @@ function getSuperscalarLayout(numLanes) {
         x: stageX(3) + COMP_PAD, y: SHARED_ROW_Y, w: COMP_W, h: SHARED_H,
         shape: 'rect', label: 'Branch Resolution', category: 'control',
         ports: {
-            next_pc:      { side: 'left',  offset: 0.35 },
-            branch_taken: { side: 'left',  offset: 0.65 },
-            pc:           { side: 'right', offset: 0.3 },
-            imm:          { side: 'right', offset: 0.6 },
-            alu_zero:     { side: 'top',   offset: 0.5 },
+            next_pc:      { side: 'left',  offset: 0.25 },
+            mispredict:   { side: 'left',  offset: 0.75 },
+            pc:           { side: 'top',   offset: 0.08 },
+            pc4:          { side: 'top',   offset: 0.16 },
+            imm:          { side: 'top',   offset: 0.24 },
+            rs1_data:     { side: 'top',   offset: 0.32 },
+            branch:       { side: 'top',   offset: 0.40 },
+            branch_cond:  { side: 'top',   offset: 0.48 },
+            jal:          { side: 'top',   offset: 0.56 },
+            jalr:         { side: 'top',   offset: 0.64 },
+            alu_zero:     { side: 'top',   offset: 0.74 },
+            alu_result:   { side: 'top',   offset: 0.84 },
+            alu_overflow: { side: 'top',   offset: 0.94 },
         },
     };
+    if (!isArm) delete components.branch.ports.alu_overflow;
 
     // ================================================================ //
-    //  Shared: Flags Register (below lanes in EX column, for ARM/x86)   //
+    //  Shared: ARM flag selection, storage, and branch source mux       //
     // ================================================================ //
-    components.flags_reg = {
-        x: stageX(2) + COMP_PAD, y: SHARED_ROW_Y + SHARED_H + 8, w: COMP_W, h: 38,
-        shape: 'rect', label: 'Flags Register', category: 'execute',
-        ports: {
-            alu_zero_in:   { side: 'top', offset: 0.3 },
-            alu_result_in: { side: 'top', offset: 0.7 },
-            zero_out:      { side: 'right', offset: 0.5 },
-        },
-    };
+    if (isArm) {
+        components.flags_select = {
+            x: stageX(2) + COMP_PAD, y: FLAGS_Y, w: COMP_W, h: 38,
+            shape: 'rect', label: 'Wide Flags Select', category: 'execute',
+            ports: {
+                write_flags_out: { side: 'right', offset: 0.2 },
+                alu_zero_out:     { side: 'right', offset: 0.4 },
+                alu_result_out:   { side: 'right', offset: 0.6 },
+                alu_overflow_out: { side: 'right', offset: 0.8 },
+            },
+        };
+        components.flags_reg = {
+            x: stageX(3) + COMP_PAD, y: FLAGS_Y, w: COMP_W, h: 38,
+            shape: 'rect', label: 'Flags Register (V)', category: 'execute',
+            ports: {
+                alu_zero_in:     { side: 'left',  offset: 0.2 },
+                alu_result_in:   { side: 'left',  offset: 0.4 },
+                alu_overflow_in: { side: 'left',  offset: 0.6 },
+                write_flags:     { side: 'left',  offset: 0.8 },
+                zero_out:        { side: 'right', offset: 0.2 },
+                result_out:      { side: 'right', offset: 0.4 },
+                overflow_out:    { side: 'right', offset: 0.6 },
+            },
+        };
+        components.flag_mux = {
+            x: stageX(4) + COMP_PAD, y: FLAGS_Y, w: COMP_W, h: 38,
+            shape: 'mux', label: 'Branch Flag Mux', category: 'execute', direction: 'right',
+            ports: {
+                select:       { side: 'top',    offset: 0.1 },
+                a_zero:       { side: 'top',    offset: 0.3 },
+                a_result:     { side: 'top',    offset: 0.5 },
+                a_overflow:   { side: 'top',    offset: 0.7 },
+                b_zero:       { side: 'left',   offset: 0.2 },
+                b_result:     { side: 'left',   offset: 0.4 },
+                b_overflow:   { side: 'left',   offset: 0.6 },
+                zero_out:     { side: 'right',  offset: 0.2 },
+                result_out:   { side: 'right',  offset: 0.4 },
+                overflow_out: { side: 'right',  offset: 0.6 },
+            },
+        };
+        for (let n = 0; n < numLanes; n++) {
+            const frac = (n + 0.5) / numLanes;
+            Object.assign(components.flags_select.ports, {
+                [`write_flags_${n}`]:   { side: 'left', offset: frac },
+                [`alu_zero_${n}`]:      { side: 'left', offset: frac },
+                [`alu_result_${n}`]:    { side: 'left', offset: frac },
+                [`alu_overflow_${n}`]:  { side: 'left', offset: frac },
+            });
+        }
+    }
+
+    // Lane 0 carries the branch control and operands.
+    wires.push(
+        { from: 'ex_mem.pc_out_0', to: 'branch.pc', path: 'manhattan', style: 'data' },
+        { from: 'ex_mem.pc4_out_0', to: 'branch.pc4', path: 'manhattan', style: 'data' },
+        { from: 'ex_mem.imm_out_0', to: 'branch.imm', path: 'manhattan', style: 'data' },
+        { from: 'ex_mem.rs1_data_out_0', to: 'branch.rs1_data', path: 'manhattan', style: 'data' },
+        { from: 'ex_mem.branch_out_0', to: 'branch.branch', path: 'manhattan', style: 'control' },
+        { from: 'ex_mem.branch_cond_out_0', to: 'branch.branch_cond', path: 'manhattan', style: 'control' },
+        { from: 'ex_mem.jal_out_0', to: 'branch.jal', path: 'manhattan', style: 'control' },
+        { from: 'ex_mem.jalr_out_0', to: 'branch.jalr', path: 'manhattan', style: 'control' },
+    );
+    if (isArm) {
+        for (let n = 0; n < numLanes; n++) {
+            wires.push(
+                { from: `ex_mem.write_flags_out_${n}`, to: `flags_select.write_flags_${n}`, path: 'manhattan', style: 'control' },
+                { from: `ex_mem.alu_zero_out_${n}`, to: `flags_select.alu_zero_${n}`, path: 'manhattan', style: 'data' },
+                { from: `ex_mem.alu_result_out_${n}`, to: `flags_select.alu_result_${n}`, path: 'manhattan', style: 'data' },
+                { from: `ex_mem.alu_overflow_out_${n}`, to: `flags_select.alu_overflow_${n}`, path: 'manhattan', style: 'data', label: 'OF' },
+            );
+        }
+        wires.push(
+            { from: 'flags_select.write_flags_out', to: 'flags_reg.write_flags', path: 'manhattan', style: 'control', label: 'set flags' },
+            { from: 'flags_select.alu_zero_out', to: 'flags_reg.alu_zero_in', path: 'manhattan', style: 'data' },
+            { from: 'flags_select.alu_result_out', to: 'flags_reg.alu_result_in', path: 'manhattan', style: 'data' },
+            { from: 'flags_select.alu_overflow_out', to: 'flags_reg.alu_overflow_in', path: 'manhattan', style: 'data', label: 'OF' },
+            { from: 'ex_mem.branch_compare_out_0', to: 'flag_mux.select', path: 'manhattan', style: 'control', label: 'self compare' },
+            { from: 'ex_mem.alu_zero_out_0', to: 'flag_mux.a_zero', path: 'manhattan', style: 'data' },
+            { from: 'ex_mem.alu_result_out_0', to: 'flag_mux.a_result', path: 'manhattan', style: 'data' },
+            { from: 'ex_mem.alu_overflow_out_0', to: 'flag_mux.a_overflow', path: 'manhattan', style: 'data', label: 'OF' },
+            { from: 'flags_reg.zero_out', to: 'flag_mux.b_zero', path: 'manhattan', style: 'data' },
+            { from: 'flags_reg.result_out', to: 'flag_mux.b_result', path: 'manhattan', style: 'data' },
+            { from: 'flags_reg.overflow_out', to: 'flag_mux.b_overflow', path: 'manhattan', style: 'data', label: 'V' },
+            { from: 'flag_mux.zero_out', to: 'branch.alu_zero', path: 'manhattan', style: 'data' },
+            { from: 'flag_mux.result_out', to: 'branch.alu_result', path: 'manhattan', style: 'data' },
+            { from: 'flag_mux.overflow_out', to: 'branch.alu_overflow', path: 'manhattan', style: 'data', label: 'V' },
+        );
+    } else {
+        wires.push(
+            { from: 'ex_mem.alu_zero_out_0', to: 'branch.alu_zero', path: 'manhattan', style: 'data' },
+            { from: 'ex_mem.alu_result_out_0', to: 'branch.alu_result', path: 'manhattan', style: 'data' },
+        );
+    }
 
     // Branch -> Fetch feedback
     wires.push({
@@ -459,7 +597,7 @@ function getSuperscalarLayout(numLanes) {
 
     // Forwarding feedback arcs (from EX/MEM back to forwarding unit)
     wires.push({
-        from: 'ex_mem.result_out_0', to: 'forwarding.ex_mem_data',
+        from: 'ex_mem.alu_result_out_0', to: 'forwarding.ex_mem_data',
         path: [
             [barX(2) + BAR_W, LANES_TOP + BAR_H * 0.1],
             [barX(2) + BAR_W + 20, LANES_TOP + BAR_H * 0.1],
@@ -514,6 +652,14 @@ function getSuperscalarLayout(numLanes) {
         w: COMP_W + 20, h: SHARED_H + 10,
         text: 'Forwarding', color: '#a78bfa',
     });
+    if (isArm) {
+        annotations.push({
+            type: 'dashed_box',
+            x: stageX(2) + COMP_PAD - 10, y: FLAGS_Y - 5,
+            w: stageX(4) + COMP_PAD + COMP_W - (stageX(2) + COMP_PAD) + 20, h: 48,
+            text: 'ARM condition flags (V) and branch source selection', color: '#a78bfa',
+        });
+    }
 
     return { width: W, height: H, components, wires, annotations, stages };
 }

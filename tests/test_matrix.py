@@ -488,6 +488,10 @@ def _consistency_params():
     params = []
     for isa in ("riscv", "arm"):
         for cat in sorted({c for (i, c, _, _) in ALL_PROGRAMS if i == isa}):
+            if cat == "devices":
+                # These need device I/O (and some scripted input) to reach
+                # their Expected state; tests/test_devices.py covers them.
+                continue
             for i, c, rel, text in ALL_PROGRAMS:
                 if i != isa or c != cat:
                     continue

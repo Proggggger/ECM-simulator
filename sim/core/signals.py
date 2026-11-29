@@ -64,7 +64,7 @@ class JccCond:
     """x86 Jcc condition codes (low nibble of 0x7x opcode)."""
     JE  = 0x4   # ZF=1
     JNE = 0x5   # ZF=0
-    JL  = 0xC   # SF!=OF (we use ALU SLT result)
+    JL  = 0xC   # SF!=OF
     JGE = 0xD   # SF==OF
     JLE = 0xE   # ZF=1 or SF!=OF
     JG  = 0xF   # ZF=0 and SF==OF

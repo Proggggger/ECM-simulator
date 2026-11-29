@@ -16,6 +16,7 @@ from sim.components.alu.standard import StandardALU
 from sim.components.alu.input_mux import AluInputMux
 from sim.components.alu.flags_register import FlagsRegister
 from sim.components.branch.unit import BranchResolutionUnit
+from sim.components.ooo.branch_flag_mux import BranchFlagMux
 from sim.components.branch.predictors.no_predict import NoPrediction
 from sim.components.writeback.standard import WritebackUnit
 from sim.components.multicycle.budget_controller import CycleBudgetController
@@ -48,6 +49,7 @@ def build(
     b.add("alu_mux",   AluInputMux())
     b.add("alu",       alu)
     b.add("flags_reg", FlagsRegister())
+    b.add("flag_mux",  BranchFlagMux())
     b.add("branch",    BranchResolutionUnit(compare_mode="sub"))
     b.add("bpred",     branch_predictor)
     b.add("dmem",      dmem)
@@ -62,7 +64,7 @@ def build(
     order = ["fetch", "imem", "decode"]
     if configurable:
         order.append("cyc_ctrl")
-    order += ["regfile", "alu_mux", "alu", "flags_reg", "dmem", "wb", "branch"]
+    order += ["regfile", "alu_mux", "alu", "flags_reg", "flag_mux", "dmem", "wb", "branch"]
     if configurable:
         order += ["gate_reg_wen", "gate_mem_wen", "gate_branch"]
     order.append("bpred")
@@ -95,6 +97,7 @@ def build(
     # SUBS/CMP sets flags; B.cond reads latched flags
     b.wire("alu.zero",          "flags_reg.alu_zero_in")
     b.wire("alu.result",        "flags_reg.alu_result_in")
+    b.wire("alu.overflow",      "flags_reg.alu_overflow_in")
     b.wire("decode.sets_flags", "flags_reg.write_flags")
 
     # ── Data Memory ───────────────────────────────────────────────
@@ -128,8 +131,16 @@ def build(
     b.wire("decode.branch_cond",    "branch.branch_cond")
     b.wire("decode.jal",            "branch.jal")
     b.wire("decode.jalr",           "branch.jalr")
-    b.wire("flags_reg.zero_out",    "branch.alu_zero")
-    b.wire("flags_reg.result_out",  "branch.alu_result")
+    b.wire("decode.branch_compare",  "flag_mux.select")
+    b.wire("alu.zero",               "flag_mux.a_zero")
+    b.wire("alu.result",             "flag_mux.a_result")
+    b.wire("alu.overflow",           "flag_mux.a_overflow")
+    b.wire("flags_reg.zero_out",     "flag_mux.b_zero")
+    b.wire("flags_reg.result_out",   "flag_mux.b_result")
+    b.wire("flags_reg.overflow_out", "flag_mux.b_overflow")
+    b.wire("flag_mux.zero_out",      "branch.alu_zero")
+    b.wire("flag_mux.result_out",    "branch.alu_result")
+    b.wire("flag_mux.overflow_out",  "branch.alu_overflow")
     b.wire("branch.next_pc",        "fetch.next_pc")
 
     if not configurable:

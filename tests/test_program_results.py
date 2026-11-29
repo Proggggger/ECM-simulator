@@ -197,6 +197,13 @@ class TestProgramResults(unittest.TestCase):
                     fpath = os.path.join(dirpath, fname)
                     rel = os.path.relpath(fpath, PROGRAMS_DIR)
 
+                    # Device demos require a device-enabled run (some need
+                    # scripted input); they are covered by
+                    # tests/test_devices.py, which builds them through the
+                    # harness with the right devices and models.
+                    if rel.replace(os.sep, "/").split("/")[1] == "devices":
+                        continue
+
                     with open(fpath) as f:
                         text = f.read()
 

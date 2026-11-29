@@ -16,7 +16,9 @@
 
 /* global window */
 
-function getPipelineLayout() {
+function getPipelineLayout(isa) {
+    const isArm = isa === 'arm';
+    const hasFlags = isArm || isa === 'x86';
     const W = 1400;
     const H = 680;
 
@@ -229,6 +231,7 @@ function getPipelineLayout() {
             op:     { side: 'top', offset: 0.5 },
             result: { side: 'right', offset: 0.35 },
             zero:   { side: 'right', offset: 0.7 },
+            overflow: { side: 'right', offset: 0.9 },
         },
     };
 
@@ -237,11 +240,13 @@ function getPipelineLayout() {
         x: stageX(2) + 20, y: COMP_Y3 + 65, w: 130, h: 38,
         shape: 'rect', label: 'Flags Register', category: 'execute',
         ports: {
-            alu_zero_in:   { side: 'top', offset: 0.3 },
-            alu_result_in: { side: 'top', offset: 0.7 },
+            alu_zero_in:   { side: 'top', offset: 0.2 },
+            alu_result_in: { side: 'top', offset: 0.5 },
+            alu_overflow_in: { side: 'top', offset: 0.8 },
             write_flags:   { side: 'left', offset: 0.5 },
-            zero_out:      { side: 'right', offset: 0.3 },
-            result_out:    { side: 'right', offset: 0.7 },
+            zero_out:      { side: 'right', offset: 0.2 },
+            result_out:    { side: 'right', offset: 0.5 },
+            overflow_out:  { side: 'right', offset: 0.8 },
         },
     };
 
@@ -252,6 +257,9 @@ function getPipelineLayout() {
         ports: {
             alu_result_in:  { side: 'left', offset: 0.15 },
             alu_zero_in:    { side: 'left', offset: 0.25 },
+            flags_zero_in:  { side: 'left', offset: 0.28 },
+            flags_result_in:{ side: 'left', offset: 0.31 },
+            flags_overflow_in:{ side: 'left', offset: 0.34 },
             rs2_data_in:    { side: 'left', offset: 0.35 },
             rd_in:          { side: 'left', offset: 0.45 },
             pc_in:          { side: 'left', offset: 0.55 },
@@ -270,6 +278,9 @@ function getPipelineLayout() {
             // Outputs
             alu_result_out:  { side: 'right', offset: 0.15 },
             alu_zero_out:    { side: 'right', offset: 0.25 },
+            flags_zero_out:  { side: 'right', offset: 0.28 },
+            flags_result_out:{ side: 'right', offset: 0.31 },
+            flags_overflow_out:{ side: 'right', offset: 0.34 },
             rs2_data_out:    { side: 'right', offset: 0.35 },
             rd_out:          { side: 'right', offset: 0.45 },
             pc_out:          { side: 'right', offset: 0.55 },
@@ -310,10 +321,12 @@ function getPipelineLayout() {
             branch_cond:  { side: 'left', offset: 0.82 },
             jal:          { side: 'left', offset: 0.88 },
             jalr:         { side: 'left', offset: 0.95 },
-            alu_zero:     { side: 'top', offset: 0.6 },
-            alu_result:   { side: 'top', offset: 0.8 },
+            alu_zero:     { side: 'top', offset: 0.7 },
+            alu_result:   { side: 'top', offset: 0.85 },
+            alu_overflow: { side: 'top', offset: 0.95 },
             next_pc:      { side: 'right', offset: 0.35 },
             branch_taken: { side: 'right', offset: 0.65 },
+            mispredict:   { side: 'right', offset: 0.85 },
         },
     };
 
@@ -374,6 +387,36 @@ function getPipelineLayout() {
             actual:    { side: 'right', offset: 0.5 },
         },
     };
+
+    if (!hasFlags) delete components.flags_reg;
+    if (hasFlags) {
+        components.decode.ports[isArm ? 'sets_flags' : 'write_flags'] = {
+            side: 'bottom', offset: 0.75,
+        };
+        components.id_ex.ports.write_flags_in = { side: 'left', offset: 0.76 };
+        components.id_ex.ports.write_flags_out = { side: 'right', offset: 0.76 };
+    }
+    if (isArm) {
+        components.decode.ports.branch_compare = { side: 'bottom', offset: 0.65 };
+        components.id_ex.ports.branch_compare_in = { side: 'left', offset: 0.74 };
+        components.id_ex.ports.branch_compare_out = { side: 'right', offset: 0.74 };
+        components.flag_mux = {
+            x: stageX(2) + 20, y: COMP_Y3 + 110, w: 130, h: 38,
+            shape: 'mux', label: 'FM', category: 'execute', direction: 'right',
+            ports: {
+                select:      { side: 'left', offset: 0.5 },
+                a_zero:      { side: 'top', offset: 0.25 },
+                a_result:    { side: 'top', offset: 0.5 },
+                a_overflow:  { side: 'top', offset: 0.75 },
+                b_zero:      { side: 'bottom', offset: 0.2 },
+                b_result:    { side: 'bottom', offset: 0.5 },
+                b_overflow:  { side: 'bottom', offset: 0.8 },
+                zero_out:    { side: 'right', offset: 0.2 },
+                result_out:  { side: 'right', offset: 0.5 },
+                overflow_out:{ side: 'right', offset: 0.8 },
+            },
+        };
+    }
 
     // ================================================================== //
     //  Wires -- Key datapath connections                                   //
@@ -493,11 +536,14 @@ function getPipelineLayout() {
         { from: 'ex_mem.pc4_out', to: 'branch.pc4', path: 'manhattan', style: 'data' },
         { from: 'ex_mem.imm_out', to: 'branch.imm', path: 'manhattan', style: 'data' },
         { from: 'ex_mem.branch_out', to: 'branch.branch', path: 'manhattan', style: 'control' },
-        { from: 'ex_mem.alu_zero_out', to: 'branch.alu_zero', path: [
-            [B(2) + BAR_W, COMP_Y1 + BAR_H * 0.25],
-            [S(3) + 130, COMP_Y1 + BAR_H * 0.25],
-            [S(3) + 130, BRANCH_Y],
-        ], style: 'data' },
+        ...(!hasFlags ? [
+            { from: 'ex_mem.alu_zero_out', to: 'branch.alu_zero', path: 'manhattan', style: 'data' },
+            { from: 'ex_mem.alu_result_out', to: 'branch.alu_result', path: 'manhattan', style: 'data' },
+        ] : [
+            { from: 'ex_mem.flags_zero_out', to: 'branch.alu_zero', path: 'manhattan', style: 'data' },
+            { from: 'ex_mem.flags_result_out', to: 'branch.alu_result', path: 'manhattan', style: 'data' },
+            { from: 'ex_mem.flags_overflow_out', to: 'branch.alu_overflow', path: 'manhattan', style: 'data', label: 'OF' },
+        ]),
 
         // DMem -> MEM/WB
         { from: 'dmem.rdata', to: 'mem_wb.mem_data_in', path: 'manhattan', style: 'data', label: 'rdata' },
@@ -702,6 +748,37 @@ function getPipelineLayout() {
             ],
         },
     ];
+
+    if (hasFlags) {
+        wires.push(
+            { from: `decode.${isArm ? 'sets_flags' : 'write_flags'}`, to: 'id_ex.write_flags_in', path: 'manhattan', style: 'control' },
+            { from: 'id_ex.write_flags_out', to: 'flags_reg.write_flags', path: 'manhattan', style: 'control', label: 'set flags' },
+            { from: 'alu.zero', to: 'flags_reg.alu_zero_in', path: 'manhattan', style: 'data' },
+            { from: 'alu.result', to: 'flags_reg.alu_result_in', path: 'manhattan', style: 'data' },
+            { from: 'alu.overflow', to: 'flags_reg.alu_overflow_in', path: 'manhattan', style: 'data', label: 'OF' },
+        );
+    }
+    if (isArm) {
+        wires.push(
+            { from: 'decode.branch_compare', to: 'id_ex.branch_compare_in', path: 'manhattan', style: 'control' },
+            { from: 'id_ex.branch_compare_out', to: 'flag_mux.select', path: 'manhattan', style: 'control', label: 'self compare' },
+            { from: 'alu.zero', to: 'flag_mux.a_zero', path: 'manhattan', style: 'data' },
+            { from: 'alu.result', to: 'flag_mux.a_result', path: 'manhattan', style: 'data' },
+            { from: 'alu.overflow', to: 'flag_mux.a_overflow', path: 'manhattan', style: 'data', label: 'OF' },
+            { from: 'flags_reg.zero_out', to: 'flag_mux.b_zero', path: 'manhattan', style: 'data' },
+            { from: 'flags_reg.result_out', to: 'flag_mux.b_result', path: 'manhattan', style: 'data' },
+            { from: 'flags_reg.overflow_out', to: 'flag_mux.b_overflow', path: 'manhattan', style: 'data', label: 'OF' },
+            { from: 'flag_mux.zero_out', to: 'ex_mem.flags_zero_in', path: 'manhattan', style: 'data' },
+            { from: 'flag_mux.result_out', to: 'ex_mem.flags_result_in', path: 'manhattan', style: 'data' },
+            { from: 'flag_mux.overflow_out', to: 'ex_mem.flags_overflow_in', path: 'manhattan', style: 'data', label: 'OF' },
+        );
+    } else if (hasFlags) {
+        wires.push(
+            { from: 'flags_reg.zero_out', to: 'ex_mem.flags_zero_in', path: 'manhattan', style: 'data' },
+            { from: 'flags_reg.result_out', to: 'ex_mem.flags_result_in', path: 'manhattan', style: 'data' },
+            { from: 'flags_reg.overflow_out', to: 'ex_mem.flags_overflow_in', path: 'manhattan', style: 'data', label: 'OF' },
+        );
+    }
 
     // ================================================================== //
     //  Annotations                                                        //

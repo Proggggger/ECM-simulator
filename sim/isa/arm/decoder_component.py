@@ -38,6 +38,7 @@ class ARMDecoder(ComponentBase):
         "wb_sel":      Port(2,  "out", "Writeback source select"),
         # ARM flags register (internal, set by SUBS/CMP)
         "sets_flags":  Port(1,  "out", "Instruction sets condition flags"),
+        "branch_compare": Port(1, "out", "Branch uses its own ALU comparison"),
     }
 
     def __init__(self, **kw):
@@ -65,6 +66,7 @@ class ARMDecoder(ComponentBase):
         self["jalr"] = 0
         self["wb_sel"] = WBSel.ALU
         self["sets_flags"] = 0
+        self["branch_compare"] = 0
 
         if instr == 0 or instr == 0xD503201F:
             return  # NOP
@@ -287,7 +289,7 @@ class ARMDecoder(ComponentBase):
         self["alu_op"] = AluOp.SUB
         self["alu_src"] = 0
         self["branch"] = 1
-        self["sets_flags"] = 1  # CBZ/CBNZ uses current ALU result, pass through flags
+        self["branch_compare"] = 1
         if op == 0:   # CBZ: branch if Rt == 0
             self["branch_cond"] = BranchCond.EQ
         else:         # CBNZ: branch if Rt != 0

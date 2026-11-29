@@ -76,8 +76,7 @@ EXCLUDED_PRESETS = {"x86/superscalar"}
 
 # ════════════════════════════════════════════════════════════════════
 # Canonical programs: (name, asm, expected_regs, expected_mem_by_byte_addr)
-# Branches deliberately use equality forms (BEQ/BNE, CBZ/CBNZ, JE/JNE):
-# ARM/x86 signed-compare branches are a documented limitation.
+# Branches cover equality and signed comparisons, including overflow boundaries.
 # ════════════════════════════════════════════════════════════════════
 PROGRAMS = {
     "riscv": {
@@ -163,6 +162,30 @@ PROGRAMS = {
             skip:
             NOP
         """, {"X1": 5, "X4": 7}, {}),
+        "signed_overflow": ("""
+            MOVZ X1, #0xFFFF
+            MOVZ X11, #0x7FFF0000
+            ADD  X1, X1, X11
+            MOVZ X2, #1
+            SUB  X2, XZR, X2
+            MOVZ X3, #7
+            CMP  X1, X2
+            B.GT first_taken
+            B    second_setup
+            first_taken:
+            MOVZ X3, #1
+            second_setup:
+            MOVZ X1, #0x80000000
+            MOVZ X2, #1
+            MOVZ X4, #7
+            CMP  X1, X2
+            B.LT second_taken
+            B    done
+            second_taken:
+            MOVZ X4, #1
+            done:
+            NOP
+        """, {"X3": 1, "X4": 1}, {}),
         "loop": ("""
             MOVZ X1, #5
             MOVZ X2, #0
@@ -214,6 +237,27 @@ PROGRAMS = {
             skip:
             NOP
         """, {"EBX": 7}, {}),
+        "signed_overflow": ("""
+            MOV EAX, 0x7FFFFFFF
+            MOV EBX, -1
+            MOV ECX, 7
+            CMP EAX, EBX
+            JG first_taken
+            JMP second_setup
+            first_taken:
+            MOV ECX, 1
+            second_setup:
+            MOV EAX, 0x80000000
+            MOV EBX, 1
+            MOV EDX, 7
+            CMP EAX, EBX
+            JL second_taken
+            JMP done
+            second_taken:
+            MOV EDX, 1
+            done:
+            NOP
+        """, {"ECX": 1, "EDX": 1}, {}),
         "loop": ("""
             MOV EAX, 0
             MOV ECX, 5
@@ -305,6 +349,22 @@ def test_final_state_correct(preset, name):
     asm, exp_regs, exp_mem = PROGRAMS[PRESETS[preset]["isa"]][name]
     states = _run(preset, asm)
     _assert_final_state(preset, states, exp_regs, exp_mem, f" [{name}]")
+
+
+@pytest.mark.parametrize("preset", [
+    preset for preset in sorted(PRESETS)
+    if PRESETS[preset]["isa"] in ("arm", "x86") and preset not in EXCLUDED_PRESETS
+])
+def test_signed_overflow_reaches_flag_snapshots(preset):
+    isa = PRESETS[preset]["isa"]
+    asm = PROGRAMS[isa]["signed_overflow"][0]
+    states = _run(preset, asm)
+    flags = states[-1].get("committed_flags") or states[-1].get("flags_reg")
+    assert flags is not None, preset
+    assert flags["overflow"] == 1, preset
+    raw_result = flags["result"]
+    result = int(raw_result, 0) if isinstance(raw_result, str) else raw_result
+    assert result == 0x7FFFFFFF, preset
 
 
 # ════════════════════════════════════════════════════════════════════

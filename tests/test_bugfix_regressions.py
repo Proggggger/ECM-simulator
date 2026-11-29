@@ -32,19 +32,28 @@ from sim.isa.x86.presets import ooo as x86_ooo
 from sim.harness import simulate
 
 
+def _arm_load32(reg, value):
+    value &= 0xFFFFFFFF
+    lines = [f"MOVZ {reg},#{value & 0xFFFF}"]
+    if value >> 16:
+        lines.extend((f"MOVZ X11,#{value & 0xFFFF0000}",
+                      f"ADD {reg},{reg},X11"))
+    return "\n".join(lines)
+
+
 class TestSignedBranches(unittest.TestCase):
-    """ARM/x86 signed conditional branches must compare by SIGN, not the
-    parity bit (and JLE/JG / B.LE/B.GT must not be approximated by EQ/NE).
+    """ARM/x86 signed conditional branches must compare by SIGN XOR OF (and
+    JLE/JG / B.LE/B.GT must not be approximated by EQ/NE).
     Verified on the models with correct condition-flag timing: single_cycle,
-    multicycle, pipeline (flags pipelined to EX), and arm superscalar.
-    OoO is covered separately by TestOoOBranches (committed-flags path)."""
+    multicycle, configurable, pipeline (flags pipelined to EX), and ARM
+    superscalar. OoO is covered separately by TestOoOBranches."""
 
-    MODELS = ["single_cycle", "multicycle", "pipeline"]
+    MODELS = ["single_cycle", "multicycle", "configurable", "pipeline"]
 
-    def _branch_taken_arm(self, model, a, b, cond, cycles=90):
-        # X3 == 1 iff the branch was taken (else 7).
-        asm = (f"MOVZ X1,#{a}\nMOVZ X2,#{b}\nMOVZ X3,#7\nCMP X1,X2\n"
-               f"{cond} taken\nB done\ntaken:\nMOVZ X3,#1\ndone:\n" + "NOP\n" * 8)
+    def _branch_taken_arm(self, model, a, b, cond, cycles=110):
+        asm = (f"{_arm_load32('X1', a)}\n{_arm_load32('X2', b)}\nMOVZ X3,#7\n"
+               f"CMP X1,X2\n{cond} taken\nB done\ntaken:\nMOVZ X3,#1\ndone:\n"
+               + "NOP\n" * 8)
         return simulate("arm", model, asm=asm, cycles=cycles).reg(3) == 1
 
     def _branch_taken_x86(self, model, a, b, cond):
@@ -78,9 +87,10 @@ class TestSignedBranches(unittest.TestCase):
         for lanes in (2, 3):
             for a, b, cond, want in cases:
                 with self.subTest(lanes=lanes, a=a, b=b, cond=cond):
-                    asm = (f"MOVZ X1,#{a}\nMOVZ X2,#{b}\nMOVZ X3,#7\nCMP X1,X2\n"
-                           f"{cond} taken\nB done\ntaken:\nMOVZ X3,#1\ndone:\n" + "NOP\n" * 12)
-                    got = simulate("arm", "superscalar", asm=asm, cycles=160,
+                    asm = (f"{_arm_load32('X1', a)}\n{_arm_load32('X2', b)}\nMOVZ X3,#7\n"
+                           f"CMP X1,X2\n{cond} taken\nB done\ntaken:\nMOVZ X3,#1\ndone:\n"
+                           + "NOP\n" * 12)
+                    got = simulate("arm", "superscalar", asm=asm, cycles=180,
                                    num_lanes=lanes).reg(3) == 1
                     self.assertEqual(got, want)
 
@@ -103,6 +113,120 @@ class TestSignedBranches(unittest.TestCase):
                    "BLT x1,x2,taken\nJAL x0,done\ntaken:\nADDI x3,x0,1\ndone:\n" + "NOP\n" * 6)
             with self.subTest(model=model):
                 self.assertEqual(simulate("riscv", model, asm=asm, cycles=80).reg(3), 1)
+
+
+class TestSignedOverflow(unittest.TestCase):
+    _CASES = (
+        (0x7FFFFFFF, -1, (False, True, False, True)),
+        (-0x80000000, 1, (True, False, True, False)),
+    )
+
+    def test_arm_cmp_overflow_conditions(self):
+        conditions = ("B.LT", "B.GE", "B.LE", "B.GT")
+        for model in TestSignedBranches.MODELS:
+            for a, b, expected in self._CASES:
+                for cond, want in zip(conditions, expected):
+                    with self.subTest(model=model, a=a, b=b, cond=cond):
+                        asm = (f"{_arm_load32('X1', a)}\n{_arm_load32('X2', b)}\nMOVZ X3,#7\n"
+                               f"CMP X1,X2\n{cond} taken\nB done\ntaken:\nMOVZ X3,#1\ndone:\n"
+                               + "NOP\n" * 8)
+                        got = simulate("arm", model, asm=asm, cycles=110).reg(3) == 1
+                        self.assertEqual(got, want)
+
+    def test_x86_cmp_overflow_conditions(self):
+        conditions = ("JL", "JGE", "JLE", "JG")
+        for model in TestSignedBranches.MODELS:
+            for a, b, expected in self._CASES:
+                for cond, want in zip(conditions, expected):
+                    with self.subTest(model=model, a=a, b=b, cond=cond):
+                        asm = (f"MOV EAX,{a}\nMOV EBX,{b}\nMOV ECX,7\nCMP EAX,EBX\n"
+                               f"{cond} taken\nJMP done\ntaken:\nMOV ECX,1\ndone:\n"
+                               + "NOP\n" * 8)
+                        got = simulate("x86", model, asm=asm, cycles=110).reg("ECX") == 1
+                        self.assertEqual(got, want)
+
+    def test_arm_arithmetic_overflow_reaches_signed_branches(self):
+        cases = (
+            ("SUBS", -0x80000000, 1, True),
+            ("SUBS", 0x7FFFFFFF, -1, False),
+        )
+        for model in TestSignedBranches.MODELS:
+            for op, a, b, want in cases:
+                with self.subTest(model=model, op=op, a=a, b=b):
+                    asm = (f"{_arm_load32('X1', a)}\n{_arm_load32('X2', b)}\nMOVZ X3,#7\n"
+                           f"{op} X1,X1,X2\nB.LT taken\nB done\ntaken:\nMOVZ X3,#1\ndone:\n"
+                           + "NOP\n" * 8)
+                    got = simulate("arm", model, asm=asm, cycles=110).reg(3) == 1
+                    self.assertEqual(got, want)
+
+    def test_x86_arithmetic_overflow_reaches_signed_branches(self):
+        cases = (
+            ("ADD", 0x7FFFFFFF, 1, False),
+            ("ADD", -0x80000000, -1, True),
+            ("SUB", -0x80000000, 1, True),
+            ("SUB", 0x7FFFFFFF, -1, False),
+        )
+        for model in TestSignedBranches.MODELS:
+            for op, a, b, want in cases:
+                with self.subTest(model=model, op=op, a=a, b=b):
+                    asm = (f"MOV EAX,{a}\nMOV EBX,{b}\nMOV ECX,7\n{op} EAX,EBX\n"
+                           f"JL taken\nJMP done\ntaken:\nMOV ECX,1\ndone:\n" + "NOP\n" * 8)
+                    got = simulate("x86", model, asm=asm, cycles=110).reg("ECX") == 1
+                    self.assertEqual(got, want)
+
+    def test_pipeline_keeps_overflow_aligned_with_its_branch(self):
+        arm = (f"{_arm_load32('X1', 0x7FFFFFFF)}\n{_arm_load32('X2', -1)}\nMOVZ X3,#7\n"
+               "CMP X1,X2\nB.LT taken\nSUBS X4,X2,XZR\nB done\ntaken:\nMOVZ X3,#1\ndone:\n"
+               + "NOP\n" * 8)
+        x86 = ("MOV EAX,0x7FFFFFFF\nMOV EBX,-1\nMOV ECX,7\nCMP EAX,EBX\n"
+               "JL taken\nADD EDX,EBX\nJMP done\ntaken:\nMOV ECX,1\ndone:\n" + "NOP\n" * 8)
+        self.assertEqual(simulate("arm", "pipeline", asm=arm, cycles=130).reg(3), 7)
+        self.assertEqual(simulate("x86", "pipeline", asm=x86, cycles=130).reg("ECX"), 7)
+
+    def test_arm_cbz_cbnz_preserve_overflow_flags(self):
+        runs = (
+            ("single_cycle", {}, 90),
+            ("multicycle", {}, 180),
+            ("configurable", {}, 180),
+            ("pipeline", {}, 180),
+            ("superscalar", {"num_lanes": 2}, 260),
+            ("superscalar", {"num_lanes": 3}, 300),
+            ("ooo", {}, 320),
+        )
+        for model, kwargs, cycles in runs:
+            for op, value, compare_marker in (
+                    ("CBZ", 0, 1), ("CBZ", 1, 7),
+                    ("CBNZ", 0, 7), ("CBNZ", 1, 1)):
+                with self.subTest(model=model, kwargs=kwargs, op=op, value=value):
+                    asm = (f"{_arm_load32('X1', -0x80000000)}\n"
+                           f"{_arm_load32('X2', 1)}\nMOVZ X3,#7\nMOVZ X4,#{value}\nMOVZ X5,#7\n"
+                           f"CMP X1,X2\n{op} X4,compare_target\nB check_flags\n"
+                           "compare_target:\nMOVZ X5,#1\ncheck_flags:\n"
+                           "B.LT taken\nB done\ntaken:\nMOVZ X3,#1\ndone:\n"
+                           + "NOP\n" * 12)
+                    result = simulate("arm", model, asm=asm, cycles=cycles, **kwargs)
+                    self.assertEqual(result.reg(3), 1)
+                    self.assertEqual(result.reg(5), compare_marker)
+                    flags = (result.cycles[-1].get("committed_flags")
+                             or result.cycles[-1].get("flags_reg"))
+                    self.assertIsNotNone(flags)
+                    self.assertEqual(flags["overflow"], 1)
+                    raw_result = flags["result"]
+                    flag_result = int(raw_result, 0) if isinstance(raw_result, str) else raw_result
+                    self.assertEqual(flag_result, 0x7FFFFFFF)
+
+    def test_arm_superscalar_overflow_conditions(self):
+        conditions = ("B.LT", "B.GE", "B.LE", "B.GT")
+        for lanes in (2, 3):
+            for a, b, expected in self._CASES:
+                for cond, want in zip(conditions, expected):
+                    with self.subTest(lanes=lanes, a=a, b=b, cond=cond):
+                        asm = (f"{_arm_load32('X1', a)}\n{_arm_load32('X2', b)}\nMOVZ X3,#7\n"
+                               f"CMP X1,X2\n{cond} taken\nB done\ntaken:\nMOVZ X3,#1\ndone:\n"
+                               + "NOP\n" * 12)
+                        got = simulate("arm", "superscalar", asm=asm, cycles=200,
+                                       num_lanes=lanes).reg(3) == 1
+                        self.assertEqual(got, want)
 
 
 class TestFetchStallPrecedence(unittest.TestCase):
@@ -361,7 +485,7 @@ class TestOoOBranches(unittest.TestCase):
 
     # ── ARM (compare via committed flags from CMP/SUBS) ──
     def _arm(self, a, b, cond):
-        return (f"MOVZ X1,#{a}\nMOVZ X2,#{b}\nMOVZ X3,#7\nCMP X1,X2\n{cond} t\n"
+        return (f"{_arm_load32('X1', a)}\n{_arm_load32('X2', b)}\nMOVZ X3,#7\nCMP X1,X2\n{cond} t\n"
                 f"B d\nt:\nMOVZ X3,#1\nd:\n" + "NOP\n" * 12)
 
     def test_arm_blt_taken(self):
@@ -375,6 +499,16 @@ class TestOoOBranches(unittest.TestCase):
 
     def test_arm_ble_equal_taken(self):
         self._agrees("arm", self._arm(5, 5, "B.LE"), 3, 1)
+
+    def test_arm_overflow_comparisons(self):
+        cases = (
+            (0x7FFFFFFF, -1, {"B.LT": 7, "B.GE": 1, "B.LE": 7, "B.GT": 1}),
+            (-0x80000000, 1, {"B.LT": 1, "B.GE": 7, "B.LE": 1, "B.GT": 7}),
+        )
+        for a, b, conditions in cases:
+            for cond, want in conditions.items():
+                with self.subTest(a=a, b=b, cond=cond):
+                    self._agrees("arm", self._arm(a, b, cond), 3, want, cycles=220)
 
     def test_arm_beq_not_taken(self):
         self._agrees("arm", self._arm(9, 8, "B.EQ"), 3, 7)
@@ -400,6 +534,16 @@ class TestOoOBranches(unittest.TestCase):
 
     def test_x86_jle_equal_taken(self):
         self._agrees("x86", self._x86(5, 5, "JLE"), "ECX", 1)
+
+    def test_x86_overflow_comparisons(self):
+        cases = (
+            (0x7FFFFFFF, -1, {"JL": 7, "JGE": 1, "JLE": 7, "JG": 1}),
+            (-0x80000000, 1, {"JL": 1, "JGE": 7, "JLE": 1, "JG": 7}),
+        )
+        for a, b, conditions in cases:
+            for cond, want in conditions.items():
+                with self.subTest(a=a, b=b, cond=cond):
+                    self._agrees("x86", self._x86(a, b, cond), "ECX", want, cycles=220)
 
     def test_x86_jne_not_taken(self):
         self._agrees("x86", self._x86(9, 9, "JNE"), "ECX", 7)

@@ -447,6 +447,14 @@ class TestSimulatePrograms(APITestBase):
                     fpath = os.path.join(dirpath, fname)
                     rel = os.path.relpath(fpath, PROGRAMS_DIR)
 
+                    # Device demos only produce their Expected state in a
+                    # device-enabled run (timer IRQs, scripted keyboard/button
+                    # input). tests/test_devices.py drives each of them on the
+                    # models where it applies; this sweep posts a plain
+                    # program with devices off.
+                    if rel.replace(os.sep, "/").split("/")[1] == "devices":
+                        continue
+
                     with open(fpath) as f:
                         text = f.read()
 

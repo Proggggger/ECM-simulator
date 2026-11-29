@@ -622,10 +622,10 @@ def test_x86_jcc_rel32_displacement_is_relative_to_the_next_instruction():
     (0xA, "JP"), (0xB, "JNP"),
 ])
 def test_x86_unsupported_jcc_rel32_conditions_are_never_taken(cond_nibble, name):
-    """SAFETY: the datapath has no CF/OF/PF/SF, so the unsigned, overflow,
-    sign and parity conditions decode to BranchCond.NEVER — a branch that is
-    correctly recognised (right length, right target) but never taken, rather
-    than a wrongly-taken branch."""
+    """SAFETY: CF, PF and the dedicated overflow/sign jump conditions are not
+    modeled, so they decode to BranchCond.NEVER — a branch that is correctly
+    recognised (right length, right target) but never taken, rather than a
+    wrongly-taken one."""
     out = x86([0x0F, 0x80 | cond_nibble, 0x00, 0x00, 0x00, 0x00], pc=0)
     assert out["instr_len"] == 6, name
     assert out["branch"] == 1, name

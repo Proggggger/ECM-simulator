@@ -134,6 +134,7 @@ def build(program: list[int], branch_predictor=None, dmem=None, alu=None):
     # Flags register (latched for the EX-stage instruction via id_ex)
     b.wire("alu.zero",               "flags_reg.alu_zero_in")
     b.wire("alu.result",             "flags_reg.alu_result_in")
+    b.wire("alu.overflow",           "flags_reg.alu_overflow_in")
     b.wire("id_ex.write_flags_out",  "flags_reg.write_flags")
 
     # EX/MEM register
@@ -169,8 +170,10 @@ def build(program: list[int], branch_predictor=None, dmem=None, alu=None):
     # branch resolves in MEM.
     b.wire("flags_reg.zero_out",     "ex_mem.flags_zero_in")
     b.wire("flags_reg.result_out",   "ex_mem.flags_result_in")
+    b.wire("flags_reg.overflow_out", "ex_mem.flags_overflow_in")
     b.wire("ex_mem.flags_zero_out",  "branch.alu_zero")
     b.wire("ex_mem.flags_result_out","branch.alu_result")
+    b.wire("ex_mem.flags_overflow_out", "branch.alu_overflow")
     b.wire("branch.next_pc",         "fetch.next_pc")
     b.wire("branch.mispredict",      "fetch.branch_taken")
     b.wire("hazard_det.stall",       "fetch.stall")

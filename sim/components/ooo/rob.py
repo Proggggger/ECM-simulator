@@ -18,6 +18,7 @@ _EMPTY_ENTRY = {
     "ready": 0,
     "rd": 0,
     "value": 0,
+    "overflow": 0,
     "pc": 0,
     "is_branch": 0,
     "branch_taken": 0,
@@ -62,12 +63,14 @@ class ReorderBuffer(ComponentBase):
         "complete_en":         Port(1,  "in",  "CDB broadcast valid"),
         "complete_tag":        Port(5,  "in",  "CDB ROB tag"),
         "complete_value":      Port(32, "in",  "CDB result value"),
+        "complete_overflow":   Port(1,  "in",  "CDB signed overflow flag"),
         "complete_mem_value":  Port(32, "in",  "Memory read result (for loads)"),
         "complete_branch_taken": Port(1, "in", "Branch actually taken (CDB)"),
         # Commit -----------------------------------------------
         "commit_en":           Port(1,  "out", "Head entry committed this cycle"),
         "commit_rd":           Port(5,  "out", "Committed destination register"),
         "commit_value":        Port(32, "out", "Committed value"),
+        "commit_overflow":     Port(1,  "out", "Committed signed overflow flag"),
         "commit_tag":          Port(5,  "out", "Committed ROB tag"),
         "commit_is_store":     Port(1,  "out", "Committed instruction is a store"),
         "commit_store_data_reg": Port(5, "out", "Store data register index (read from regfile at commit)"),
@@ -104,6 +107,7 @@ class ReorderBuffer(ComponentBase):
         self["commit_en"] = 0
         self["commit_rd"] = 0
         self["commit_value"] = 0
+        self["commit_overflow"] = 0
         self["commit_tag"] = 0
         self["commit_is_store"] = 0
         self["commit_store_data_reg"] = 0
@@ -136,6 +140,7 @@ class ReorderBuffer(ComponentBase):
                 self["commit_en"] = 1
                 self["commit_rd"] = head["rd"] & TAG_MASK
                 self["commit_value"] = mask32(head["value"])
+                self["commit_overflow"] = head["overflow"] & 1
                 self["commit_tag"] = self._head & TAG_MASK
                 self["commit_is_store"] = head["is_store"]
                 self["commit_store_data_reg"] = head["store_data_reg"] & TAG_MASK
@@ -181,6 +186,7 @@ class ReorderBuffer(ComponentBase):
                 else:
                     entry["value"] = mask32(self["complete_value"])
                 entry["branch_taken"] = self["complete_branch_taken"] & 1
+                entry["overflow"] = self["complete_overflow"] & 1
 
         # 4. Dispatch: allocate new entry at tail
         if self["dispatch_en"] and not self._is_full():
@@ -189,6 +195,7 @@ class ReorderBuffer(ComponentBase):
             entry["ready"] = 0
             entry["rd"] = self["dispatch_rd"] & TAG_MASK
             entry["value"] = 0
+            entry["overflow"] = 0
             entry["pc"] = mask32(self["dispatch_pc"])
             entry["is_branch"] = self["dispatch_is_branch"] & 1
             entry["branch_taken"] = 0
@@ -212,6 +219,7 @@ class ReorderBuffer(ComponentBase):
                 "ready": e["ready"],
                 "rd": e["rd"],
                 "value": f"0x{mask32(e['value']):08x}",
+                "overflow": e["overflow"],
                 "pc": f"0x{mask32(e['pc']):08x}",
                 "is_branch": e["is_branch"],
                 "branch_taken": e["branch_taken"],

@@ -12,6 +12,7 @@ from sim.components.superscalar.wide_pipeline_regs import (
 from sim.components.alu.standard import StandardALU
 from sim.components.alu.input_mux import AluInputMux
 from sim.components.alu.flags_register import FlagsRegister
+from sim.components.ooo.branch_flag_mux import BranchFlagMux
 from sim.components.branch.unit import BranchResolutionUnit
 from sim.components.branch.predictors.no_predict import NoPrediction
 from sim.components.memory.dmem import MultiPortDataMemory
@@ -42,6 +43,7 @@ def build(program: list[int], num_lanes: int = 2, branch_predictor=None,
     b.add("branch",     BranchResolutionUnit(compare_mode="sub"))
     b.add("flags_select", WideFlagsSelect(num_lanes=num_lanes))
     b.add("flags_reg",  FlagsRegister())
+    b.add("flag_mux",   BranchFlagMux())
     b.add("bpred",      branch_predictor)
 
     for i in range(num_lanes):
@@ -60,7 +62,7 @@ def build(program: list[int], num_lanes: int = 2, branch_predictor=None,
     eval_order.extend(["regfile", "hazard_det", "forwarding"])
     for i in range(num_lanes):
         eval_order.extend([f"alu_mux_{i}", f"alu_{i}"])
-    eval_order.extend(["flags_select", "flags_reg", "branch", "dmem", "bpred"])
+    eval_order.extend(["flags_select", "flags_reg", "flag_mux", "branch", "dmem", "bpred"])
     b.set_eval_order(eval_order)
 
     # Wiring — identical structure to RISC-V superscalar
@@ -110,6 +112,7 @@ def build(program: list[int], num_lanes: int = 2, branch_predictor=None,
         b.wire(f"decode_{i}.mem_write",  f"id_ex.mem_write_in_{i}")
         b.wire(f"decode_{i}.reg_write",  f"id_ex.reg_write_in_{i}")
         b.wire(f"decode_{i}.branch",     f"id_ex.branch_in_{i}")
+        b.wire(f"decode_{i}.branch_compare", f"id_ex.branch_compare_in_{i}")
         b.wire(f"decode_{i}.branch_cond", f"id_ex.branch_cond_in_{i}")
         b.wire(f"decode_{i}.jal",        f"id_ex.jal_in_{i}")
         b.wire(f"decode_{i}.jalr",       f"id_ex.jalr_in_{i}")
@@ -143,6 +146,7 @@ def build(program: list[int], num_lanes: int = 2, branch_predictor=None,
     for i in range(num_lanes):
         b.wire(f"alu_{i}.result",              f"ex_mem.alu_result_in_{i}")
         b.wire(f"alu_{i}.zero",                f"ex_mem.alu_zero_in_{i}")
+        b.wire(f"alu_{i}.overflow",            f"ex_mem.alu_overflow_in_{i}")
         b.wire(f"forwarding.rs2_data_out_{i}", f"ex_mem.rs2_data_in_{i}")
         b.wire(f"id_ex.rd_out_{i}",           f"ex_mem.rd_in_{i}")
         b.wire(f"id_ex.pc_out_{i}",           f"ex_mem.pc_in_{i}")
@@ -158,6 +162,7 @@ def build(program: list[int], num_lanes: int = 2, branch_predictor=None,
         b.wire(f"id_ex.jalr_out_{i}",         f"ex_mem.jalr_in_{i}")
         b.wire(f"id_ex.wb_sel_out_{i}",       f"ex_mem.wb_sel_in_{i}")
         b.wire(f"id_ex.write_flags_out_{i}",  f"ex_mem.write_flags_in_{i}")
+        b.wire(f"id_ex.branch_compare_out_{i}", f"ex_mem.branch_compare_in_{i}")
 
     # Branch from lane 0
     b.wire("ex_mem.pc_out_0",          "branch.pc")
@@ -174,11 +179,21 @@ def build(program: list[int], num_lanes: int = 2, branch_predictor=None,
         b.wire(f"ex_mem.write_flags_out_{i}", f"flags_select.write_flags_{i}")
         b.wire(f"ex_mem.alu_zero_out_{i}",    f"flags_select.alu_zero_{i}")
         b.wire(f"ex_mem.alu_result_out_{i}",  f"flags_select.alu_result_{i}")
-    b.wire("flags_select.alu_zero_out",   "flags_reg.alu_zero_in")
-    b.wire("flags_select.alu_result_out", "flags_reg.alu_result_in")
-    b.wire("flags_select.write_flags_out", "flags_reg.write_flags")
-    b.wire("flags_reg.zero_out",       "branch.alu_zero")
-    b.wire("flags_reg.result_out",     "branch.alu_result")
+        b.wire(f"ex_mem.alu_overflow_out_{i}", f"flags_select.alu_overflow_{i}")
+    b.wire("flags_select.alu_zero_out",     "flags_reg.alu_zero_in")
+    b.wire("flags_select.alu_result_out",   "flags_reg.alu_result_in")
+    b.wire("flags_select.alu_overflow_out", "flags_reg.alu_overflow_in")
+    b.wire("flags_select.write_flags_out",  "flags_reg.write_flags")
+    b.wire("ex_mem.branch_compare_out_0", "flag_mux.select")
+    b.wire("ex_mem.alu_zero_out_0",     "flag_mux.a_zero")
+    b.wire("ex_mem.alu_result_out_0",   "flag_mux.a_result")
+    b.wire("ex_mem.alu_overflow_out_0", "flag_mux.a_overflow")
+    b.wire("flags_reg.zero_out",       "flag_mux.b_zero")
+    b.wire("flags_reg.result_out",     "flag_mux.b_result")
+    b.wire("flags_reg.overflow_out",   "flag_mux.b_overflow")
+    b.wire("flag_mux.zero_out",        "branch.alu_zero")
+    b.wire("flag_mux.result_out",      "branch.alu_result")
+    b.wire("flag_mux.overflow_out",    "branch.alu_overflow")
     b.wire("branch.next_pc",       "fetch.next_pc")
     b.wire("branch.mispredict",    "fetch.branch_taken")
     b.wire("hazard_det.stall",     "fetch.stall")

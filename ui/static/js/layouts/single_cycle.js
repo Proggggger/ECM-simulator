@@ -16,7 +16,9 @@
 
 /* global window */
 
-function getSingleCycleLayout() {
+function getSingleCycleLayout(isa) {
+    const isArm = isa === 'arm';
+    const hasFlags = isArm || isa === 'x86';
     const W = 1260;
     const H = 460;
 
@@ -118,6 +120,7 @@ function getSingleCycleLayout() {
                 op:     { side: 'top', offset: 0.5 },
                 result: { side: 'right', offset: 0.4 },
                 zero:   { side: 'right', offset: 0.7 },
+                overflow: { side: 'right', offset: 0.9 },
             },
         },
         dmem: {
@@ -155,8 +158,9 @@ function getSingleCycleLayout() {
                 branch_cond:  { side: 'top', offset: 0.35 },
                 jal:          { side: 'top', offset: 0.5 },
                 jalr:         { side: 'top', offset: 0.65 },
-                alu_zero:     { side: 'top', offset: 0.8 },
-                alu_result:   { side: 'top', offset: 0.9 },
+                alu_zero:     { side: 'top', offset: 0.75 },
+                alu_result:   { side: 'top', offset: 0.85 },
+                alu_overflow: { side: 'top', offset: 0.95 },
                 next_pc:      { side: 'right', offset: 0.35 },
                 branch_taken: { side: 'right', offset: 0.65 },
             },
@@ -167,11 +171,13 @@ function getSingleCycleLayout() {
             x: ALU_X + 20, y: BRANCH_Y - 70, w: 120, h: 40,
             shape: 'rect', label: 'Flags Register', category: 'execute',
             ports: {
-                alu_zero_in:   { side: 'top', offset: 0.3 },
-                alu_result_in: { side: 'top', offset: 0.7 },
+                alu_zero_in:   { side: 'top', offset: 0.2 },
+                alu_result_in: { side: 'top', offset: 0.5 },
+                alu_overflow_in: { side: 'top', offset: 0.8 },
                 write_flags:   { side: 'left', offset: 0.5 },
-                zero_out:      { side: 'bottom', offset: 0.3 },
-                result_out:    { side: 'bottom', offset: 0.7 },
+                zero_out:      { side: 'right', offset: 0.2 },
+                result_out:    { side: 'right', offset: 0.5 },
+                overflow_out:  { side: 'right', offset: 0.8 },
             },
         },
 
@@ -188,8 +194,33 @@ function getSingleCycleLayout() {
         },
     };
 
+    if (!hasFlags) delete components.flags_reg;
+    if (hasFlags) {
+        components.decode.ports[isArm ? 'sets_flags' : 'write_flags'] = {
+            side: 'bottom', offset: 0.6,
+        };
+    }
+    if (isArm) {
+        components.decode.ports.branch_compare = { side: 'bottom', offset: 0.35 };
+        components.flag_mux = {
+            x: 720, y: BRANCH_Y - 40, w: 110, h: 40,
+            shape: 'mux', label: 'FM', category: 'execute', direction: 'right',
+            ports: {
+                select:      { side: 'top', offset: 0.2 },
+                a_zero:      { side: 'top', offset: 0.4 },
+                a_result:    { side: 'top', offset: 0.6 },
+                a_overflow:  { side: 'top', offset: 0.8 },
+                b_zero:      { side: 'right', offset: 0.2 },
+                b_result:    { side: 'right', offset: 0.5 },
+                b_overflow:  { side: 'right', offset: 0.8 },
+                zero_out:    { side: 'left', offset: 0.2 },
+                result_out:  { side: 'left', offset: 0.5 },
+                overflow_out:{ side: 'left', offset: 0.8 },
+            },
+        };
+    }
+
     // ------------------------------------------------------------------ //
-    //  Wires                                                              //
     // ------------------------------------------------------------------ //
     const wires = [
         // Fetch -> IMem
@@ -377,59 +408,70 @@ function getSingleCycleLayout() {
             ],
         },
 
-        // ALU -> Branch (zero, result)
-        {
-            from: 'alu.zero', to: 'branch.alu_zero', style: 'data',
-            path: [
-                [ALU_X + 110, ROW_Y + 40],
-                [ALU_X + 125, ROW_Y + 40],
-                [ALU_X + 125, BRANCH_Y - 8],
-                [672, BRANCH_Y - 8],
-                [672, BRANCH_Y],
-            ],
-        },
-        {
-            from: 'alu.result', to: 'branch.alu_result', style: 'data',
-            path: [
-                [ALU_X + 110, ROW_Y + 26],
-                [ALU_X + 135, ROW_Y + 26],
-                [ALU_X + 135, BRANCH_Y - 3],
-                [686, BRANCH_Y - 3],
-                [686, BRANCH_Y],
-            ],
-        },
+        // ALU -> Branch (RISC-V has no architectural flags register)
+        ...(!hasFlags ? [
+            {
+                from: 'alu.zero', to: 'branch.alu_zero', style: 'data',
+                path: [
+                    [ALU_X + 110, ROW_Y + 40],
+                    [ALU_X + 125, ROW_Y + 40],
+                    [ALU_X + 125, BRANCH_Y - 8],
+                    [672, BRANCH_Y - 8],
+                    [672, BRANCH_Y],
+                ],
+            },
+            {
+                from: 'alu.result', to: 'branch.alu_result', style: 'data',
+                path: [
+                    [ALU_X + 110, ROW_Y + 26],
+                    [ALU_X + 135, ROW_Y + 26],
+                    [ALU_X + 135, BRANCH_Y - 3],
+                    [686, BRANCH_Y - 3],
+                    [686, BRANCH_Y],
+                ],
+            },
+        ] : []),
 
-        // ALU -> Flags Register (for ARM/x86)
-        {
-            from: 'alu.zero', to: 'flags_reg.alu_zero_in', style: 'data',
-            path: [
-                [ALU_X + 110, ROW_Y + 40],
-                [ALU_X + 120, ROW_Y + 40],
-                [ALU_X + 120, BRANCH_Y - 82],
-                [ALU_X + 56, BRANCH_Y - 82],
-                [ALU_X + 56, BRANCH_Y - 70],
-            ],
-        },
-        {
-            from: 'alu.result', to: 'flags_reg.alu_result_in', style: 'data',
-            path: [
-                [ALU_X + 110, ROW_Y + 26],
-                [ALU_X + 130, ROW_Y + 26],
-                [ALU_X + 130, BRANCH_Y - 86],
-                [ALU_X + 104, BRANCH_Y - 86],
-                [ALU_X + 104, BRANCH_Y - 70],
-            ],
-        },
-        // Flags Register -> Branch (zero_out, result_out)
-        {
-            from: 'flags_reg.zero_out', to: 'branch.alu_zero', style: 'data',
-            path: [
-                [ALU_X + 56, BRANCH_Y - 30],
-                [ALU_X + 56, BRANCH_Y - 15],
-                [672, BRANCH_Y - 15],
-                [672, BRANCH_Y],
-            ],
-        },
+        // ALU -> Flags Register (ARM/x86)
+        ...(!hasFlags ? [] : [
+            {
+                from: 'alu.zero', to: 'flags_reg.alu_zero_in', style: 'data',
+                path: [
+                    [ALU_X + 110, ROW_Y + 40],
+                    [ALU_X + 120, ROW_Y + 40],
+                    [ALU_X + 120, BRANCH_Y - 82],
+                    [ALU_X + 44, BRANCH_Y - 82],
+                    [ALU_X + 44, BRANCH_Y - 70],
+                ],
+            },
+            {
+                from: 'alu.result', to: 'flags_reg.alu_result_in', style: 'data',
+                path: [
+                    [ALU_X + 110, ROW_Y + 26],
+                    [ALU_X + 130, ROW_Y + 26],
+                    [ALU_X + 130, BRANCH_Y - 86],
+                    [ALU_X + 80, BRANCH_Y - 86],
+                    [ALU_X + 80, BRANCH_Y - 70],
+                ],
+            },
+            {
+                from: 'alu.overflow', to: 'flags_reg.alu_overflow_in', style: 'data', label: 'OF',
+                path: [
+                    [ALU_X + 110, ROW_Y + 53],
+                    [ALU_X + 140, ROW_Y + 53],
+                    [ALU_X + 140, BRANCH_Y - 90],
+                    [ALU_X + 116, BRANCH_Y - 90],
+                    [ALU_X + 116, BRANCH_Y - 70],
+                ],
+            },
+        ]),
+
+        // x86 reads the flags register directly; ARM selects through flag_mux.
+        ...(!hasFlags || isArm ? [] : [
+            { from: 'flags_reg.zero_out', to: 'branch.alu_zero', path: 'manhattan', style: 'data' },
+            { from: 'flags_reg.result_out', to: 'branch.alu_result', path: 'manhattan', style: 'data' },
+            { from: 'flags_reg.overflow_out', to: 'branch.alu_overflow', path: 'manhattan', style: 'data', label: 'OF' },
+        ]),
 
         // Branch -> Fetch (feedback: next_pc, branch_taken)
         {
@@ -506,6 +548,27 @@ function getSingleCycleLayout() {
             ],
         },
     ];
+
+    if (hasFlags) {
+        wires.push({
+            from: `decode.${isArm ? 'sets_flags' : 'write_flags'}`,
+            to: 'flags_reg.write_flags', path: 'manhattan', style: 'control', label: 'set flags',
+        });
+    }
+    if (isArm) {
+        wires.push(
+            { from: 'decode.branch_compare', to: 'flag_mux.select', path: 'manhattan', style: 'control', label: 'self compare' },
+            { from: 'alu.zero', to: 'flag_mux.a_zero', path: 'manhattan', style: 'data' },
+            { from: 'alu.result', to: 'flag_mux.a_result', path: 'manhattan', style: 'data' },
+            { from: 'alu.overflow', to: 'flag_mux.a_overflow', path: 'manhattan', style: 'data', label: 'OF' },
+            { from: 'flags_reg.zero_out', to: 'flag_mux.b_zero', path: 'manhattan', style: 'data' },
+            { from: 'flags_reg.result_out', to: 'flag_mux.b_result', path: 'manhattan', style: 'data' },
+            { from: 'flags_reg.overflow_out', to: 'flag_mux.b_overflow', path: 'manhattan', style: 'data', label: 'OF' },
+            { from: 'flag_mux.zero_out', to: 'branch.alu_zero', path: 'manhattan', style: 'data' },
+            { from: 'flag_mux.result_out', to: 'branch.alu_result', path: 'manhattan', style: 'data' },
+            { from: 'flag_mux.overflow_out', to: 'branch.alu_overflow', path: 'manhattan', style: 'data', label: 'OF' },
+        );
+    }
 
     // ------------------------------------------------------------------ //
     //  Annotations                                                        //

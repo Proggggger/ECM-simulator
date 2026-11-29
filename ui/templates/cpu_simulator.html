@@ -71,9 +71,39 @@
                 <button id="btn-run" class="btn btn--primary">Run</button>
                 <button id="btn-devices" class="btn btn--ghost" title="Memory-mapped devices (display, SEG7, keyboard, buttons, timers, sound, interrupts)">Devices</button>
                 <button id="btn-cheatsheet" class="btn btn--ghost" title="Instruction Reference">?</button>
-                <a href="{{ url_for('program_lab') }}" class="btn btn--ghost" title="Program Lab: the compiler-first Translation Bench (Core-C &rarr; assembly, cross-machine race)" style="text-decoration:none">Lab &#8599;</a>
+                <a id="btn-lab" href="{{ url_for('program_lab') }}" class="btn btn--ghost" title="Program Lab: the compiler-first Translation Bench (Core-C &rarr; assembly, cross-machine race)" style="text-decoration:none">Lab &#8599;</a>
             </div>
         </header>
+
+        <!-- Run settings row: cycle budget, live pace, and example loading.
+             Kept out of the sidebar so they read as one horizontal toolbar. -->
+        <div class="cpu-sim__runbar">
+            <div class="runbar__group">
+                <label class="runbar__field">Cycles: <input id="num-cycles" type="number" value="75" min="1" max="10000" disabled></label>
+                <label class="runbar__field">Budget: <select id="cycle-budget" title="Explicit run length. 'Unlimited' opens a live session: the server keeps the CPU and streams new cycles, while the page retains only the most recent 900.">
+                    <option value="100">100</option>
+                    <option value="500">500</option>
+                    <option value="1000">1,000</option>
+                    <option value="2000" selected>2,000</option>
+                    <option value="live">Unlimited (live window)</option>
+                </select></label>
+                <span id="live-controls" hidden>
+                    <select id="live-speed" title="How many cycles Unlimited asks for per tick, and how long it waits between ticks. Bigger chunks run faster; the scrubber keeps a shorter wall-clock history.">
+                        <option value="1" selected>1&times; &middot; 300 cyc</option>
+                        <option value="2">2&times; &middot; 600 cyc</option>
+                        <option value="4">4&times; &middot; 1,200 cyc</option>
+                        <option value="max">Max &middot; 2,000 cyc</option>
+                    </select>
+                    <select id="live-snapshot" title="Full history keeps a snapshot for every cycle so the scrubber is exact. Stream builds one snapshot per tick (much faster) and folds every device write since the previous tick into it; live scrubbing then steps in whole ticks.">
+                        <option value="cycle" selected>full history</option>
+                        <option value="tick">stream &middot; 1/tick</option>
+                    </select>
+                </span>
+                <label class="auto-cycles" title="Run until the architectural state settles (registers + data memory unchanged), capped at 10,000 cycles. Untick to set an explicit cycle count (max 2,000).">
+                    <input id="auto-cycles" type="checkbox" checked> auto
+                </label>
+            </div>
+        </div>
 
         <!-- Pipeline stage panel (visible only for pipeline/superscalar model) -->
         <div id="pipeline-panel" class="cpu-sim__pipeline-panel" style="display:none">
@@ -103,12 +133,17 @@
                     </div>
                     <textarea id="program-input" rows="14" spellcheck="false"></textarea>
                     <div id="program-listing" class="program-listing" style="display:none"></div>
-                    <!-- Core-C compiler controls (visible only in Source (C) mode) -->
-                    <div id="compiler-controls" class="compiler-controls" style="display:none">
-                        <button id="btn-compile-run" class="btn btn--primary btn--sm">Compile &amp; Run</button>
-                        <select id="c-example-select" class="compiler-example-select" title="Load a Core-C sample program into the editor">
-                            <option value="">Examples…</option>
-                        </select>
+                    <!-- Example loading sits directly under the source editor. -->
+                    <div class="program-actions">
+                        <div id="compiler-controls" class="compiler-controls" style="display:none">
+                            <button id="btn-compile-run" class="btn btn--primary btn--sm">Compile &amp; Run</button>
+                            <select id="c-example-select" class="compiler-example-select" title="Load a Core-C sample program into the editor">
+                                <option value="">Examples…</option>
+                            </select>
+                        </div>
+                        <button id="btn-load-example" class="btn btn--sm" title="Load example program">Load Example</button>
+                        <button id="btn-compare" class="btn btn--sm" title="Run this program to completion on every execution model (and, for Core-C, every ISA) and compare cycle counts">Compare</button>
+                        <button id="btn-copy-code" class="btn--copy" title="Copy code to clipboard">Copy</button>
                     </div>
                     <div id="compiler-stages" class="compiler-stages" style="display:none">
                         <div class="compiler-stages__tabs">
@@ -119,34 +154,6 @@
                         </div>
                         <div id="cstage-body" class="compiler-stages__body"></div>
                     </div>
-                    <div class="cpu-sim__cycle-info">
-                        <label>Cycles: <input id="num-cycles" type="number" value="75" min="1" max="10000" disabled></label>
-                        <label>Budget: <select id="cycle-budget" title="Explicit run length. 'Unlimited' opens a live session: the server keeps the CPU and streams new cycles, while the page retains only the most recent 900.">
-                            <option value="100">100</option>
-                            <option value="500">500</option>
-                            <option value="1000">1,000</option>
-                            <option value="2000" selected>2,000</option>
-                            <option value="live">Unlimited (live window)</option>
-                        </select></label>
-                        <span id="live-controls" hidden>
-                            <select id="live-speed" title="How many cycles Unlimited asks for per tick, and how long it waits between ticks. Bigger chunks run faster; the scrubber keeps a shorter wall-clock history.">
-                                <option value="1" selected>1&times; &middot; 300 cyc</option>
-                                <option value="2">2&times; &middot; 600 cyc</option>
-                                <option value="4">4&times; &middot; 1,200 cyc</option>
-                                <option value="max">Max &middot; 2,000 cyc</option>
-                            </select>
-                            <select id="live-snapshot" title="Full history keeps a snapshot for every cycle so the scrubber is exact. Stream builds one snapshot per tick (much faster) and folds every device write since the previous tick into it; live scrubbing then steps in whole ticks.">
-                                <option value="cycle" selected>full history</option>
-                                <option value="tick">stream &middot; 1/tick</option>
-                            </select>
-                        </span>
-                        <label class="auto-cycles" title="Run until the architectural state settles (registers + data memory unchanged), capped at 10,000 cycles. Untick to set an explicit cycle count (max 2,000).">
-                            <input id="auto-cycles" type="checkbox" checked> auto
-                        </label>
-                        <button id="btn-load-example" class="btn btn--sm" title="Load example program">Load Example</button>
-                        <button id="btn-compare" class="btn btn--sm" title="Run this program to completion on every execution model (and, for Core-C, every ISA) and compare cycle counts">Compare</button>
-                        <button id="btn-copy-code" class="btn--copy" title="Copy code to clipboard">Copy</button>
-                    </div>
                 </div>
 
                 <!-- Register state panel -->
@@ -156,6 +163,15 @@
                         <button id="btn-copy-regs" class="btn--copy" title="Copy registers to clipboard">Copy</button>
                     </div>
                     <div id="register-panel" class="cpu-sim__registers"></div>
+                </div>
+
+                <!-- Condition flags (ARM NZCV / x86 EFLAGS; hidden for RISC-V
+                     and any model that does not expose a flags register) -->
+                <div id="flags-section" class="sidebar-section" style="display:none">
+                    <div class="sidebar-header">
+                        <h2 id="flags-title">Flags</h2>
+                    </div>
+                    <div id="flags-panel" class="cpu-sim__flags"></div>
                 </div>
 
                 <!-- OoO panel (visible only for ooo model) -->
@@ -403,8 +419,15 @@
         <!-- Cheat sheet slide-out panel -->
         <div id="cheatsheet-panel" class="cheatsheet-panel">
             <div class="cheatsheet-panel__header">
-                <h2 id="cheatsheet-title">Instruction Reference</h2>
+                <div class="cheatsheet-panel__titles">
+                    <h2 id="cheatsheet-title">Instruction Reference</h2>
+                    <div id="cheatsheet-subtitle" class="cheatsheet-panel__subtitle"></div>
+                </div>
                 <button id="btn-close-cheatsheet" class="btn btn--ghost">&times;</button>
+            </div>
+            <div class="cheatsheet-toolbar">
+                <label id="cheatsheet-lang-label" for="cheatsheet-lang">Language</label>
+                <select id="cheatsheet-lang" class="cheatsheet-lang"></select>
             </div>
             <div id="cheatsheet-content" class="cheatsheet-panel__body"></div>
         </div>
@@ -552,6 +575,7 @@
             if (!raw) return;
             localStorage.removeItem('rtl_lab_handoff');
             const h = JSON.parse(raw);
+            window.__labHandoffActive = true;
             if (h.isa)   localStorage.setItem('cpu_sim_isa', h.isa);
             if (h.model) localStorage.setItem('cpu_sim_model', h.model);
             if (h.bp != null) localStorage.setItem('cpu_sim_bp', h.bp);

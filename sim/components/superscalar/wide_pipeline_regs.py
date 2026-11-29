@@ -88,15 +88,15 @@ _ID_EX_FIELDS = [
     "alu_op", "alu_src", "use_pc",
     "mem_read", "mem_write", "reg_write",
     "branch", "branch_cond", "jal", "jalr", "wb_sel",
-    "write_flags",
+    "write_flags", "branch_compare",
     "predicted_taken",
 ]
 
 _EX_MEM_FIELDS = [
-    "alu_result", "alu_zero", "rs2_data", "rd", "pc", "pc4", "imm", "rs1_data",
+    "alu_result", "alu_zero", "alu_overflow", "rs2_data", "rd", "pc", "pc4", "imm", "rs1_data",
     "mem_read", "mem_write", "reg_write",
     "branch", "branch_cond", "jal", "jalr", "wb_sel",
-    "write_flags",
+    "write_flags", "branch_compare",
     "predicted_taken",
 ]
 

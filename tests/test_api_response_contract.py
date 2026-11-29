@@ -592,14 +592,52 @@ class TestCheatsheetShape:
     @pytest.mark.parametrize("isa", ISAS)
     def test_keys_and_entry_fields(self, client, isa):
         data = get(client, f"/cheatsheet/{isa}")
-        assert set(data) == {"isa", "instructions"}
+        assert set(data) == {"isa", "language", "languages", "ui",
+                             "instructions"}
         assert data["isa"] == isa
+        assert data["language"] == "en"
+
+        ui = data["ui"]
+        assert isinstance(ui, dict)
+        assert {"title", "subtitle", "language_label", "details_label",
+                "example_label"} <= set(ui)
+        assert all(isinstance(ui[k], str) and ui[k].strip() for k in ui)
+
+        languages = data["languages"]
+        assert isinstance(languages, list) and languages
+        assert languages[0]["code"] == "en"          # English always first
+        for lang in languages:
+            assert set(lang) == {"code", "name", "native_name"}
+            assert all(isinstance(lang[k], str) and lang[k].strip()
+                       for k in lang)
+
         assert isinstance(data["instructions"], list) and data["instructions"]
         for item in data["instructions"]:
-            assert {"category", "mnemonic", "syntax", "description",
-                    "example"} <= set(item)
-            assert all(isinstance(item[k], str) for k in
-                       ("category", "mnemonic", "syntax", "description", "example"))
+            assert set(item) == {"id", "category", "mnemonic", "syntax",
+                                 "description", "details", "example"}
+            assert all(isinstance(item[k], str) for k in item)
+            # id/mnemonic/syntax/example are language-neutral and always set;
+            # English ships description+details for every entry.
+            for key in ("id", "mnemonic", "syntax", "description", "details",
+                        "example"):
+                assert item[key].strip(), f"{isa} {item['id']} empty {key}"
+
+    def test_ukrainian_help_is_served_and_translated(self, client):
+        data = get(client, "/cheatsheet/arm?lang=uk")
+        assert data["language"] == "uk"
+        codes = [l["code"] for l in data["languages"]]
+        assert codes[0] == "en" and "uk" in codes
+
+        cyrillic = re.compile(r"[\u0400-\u04FF]")
+        for item in data["instructions"]:
+            assert cyrillic.search(item["description"]), item["id"]
+            assert cyrillic.search(item["details"]), item["id"]
+        for value in data["ui"].values():
+            assert cyrillic.search(value), value
+
+    def test_ukrainian_lookup_is_case_insensitive(self, client):
+        data = get(client, "/cheatsheet/x86?lang=UK")
+        assert data["language"] == "uk"
 
 
 # ============================================================================

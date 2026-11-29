@@ -9,11 +9,14 @@
  */
 
 const API = window.CPU_API_URL || '';
+const NAV_STATE_KEY = 'cpu_sim_nav_state_v1';
 
 // ── State ────────────────────────────────────────────────────────
 let topology = null;
 let cycleData = [];
 let currentCycle = 0;
+let lastRunRequest = null;
+let lastRunKind = null;       // 'finite' or 'live'; only finite traces are replayable
 // Set by the device windows before a re-run: the cycle to show once the new
 // trace arrives (the injection point, or the end after a plain input event)
 // instead of jumping back to cycle 0.
@@ -71,6 +74,7 @@ let detailCompLabel = null;
 const isaSel       = document.getElementById('isa-select');
 const modelSel     = document.getElementById('model-select');
 const btnRun       = document.getElementById('btn-run');
+const btnLab       = document.getElementById('btn-lab');
 const btnPrev      = document.getElementById('btn-prev');
 const btnNext      = document.getElementById('btn-next');
 const btnPlay      = document.getElementById('btn-play');
@@ -133,6 +137,9 @@ if (liveSnapshotSel) {
 }
 syncLiveControls();
 const regPanel     = document.getElementById('register-panel');
+const flagsSection = document.getElementById('flags-section');
+const flagsTitle   = document.getElementById('flags-title');
+const flagsPanel   = document.getElementById('flags-panel');
 const svg          = d3.select('#cpu-svg');
 const pipePanel    = document.getElementById('pipeline-panel');
 const oooPanel     = document.getElementById('ooo-panel');
@@ -155,7 +162,12 @@ const cheatPanel   = document.getElementById('cheatsheet-panel');
 const cheatOverlay = document.getElementById('cheatsheet-overlay');
 const cheatContent = document.getElementById('cheatsheet-content');
 const cheatTitle   = document.getElementById('cheatsheet-title');
+const cheatSubtitle= document.getElementById('cheatsheet-subtitle');
+const cheatLang    = document.getElementById('cheatsheet-lang');
+const cheatLangLbl = document.getElementById('cheatsheet-lang-label');
 const btnCloseCS   = document.getElementById('btn-close-cheatsheet');
+
+let cheatsheetLang = localStorage.getItem('cpu_sim_lang') || 'en';
 const resizeHandle = document.getElementById('sidebar-resize-handle');
 const sidebar      = document.querySelector('.cpu-sim__sidebar');
 const btnExpand    = document.getElementById('btn-expand-editor');
@@ -572,38 +584,99 @@ function toggleCheatsheet(show) {
     cheatOverlay.classList.toggle('active', show);
 }
 
+// Escape quotes too: unlike the listing helper below, these values can come
+// from translator-supplied locale files.
+function escapeCheatsheetHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[c]);
+}
+
 async function loadCheatsheet() {
     try {
-        const res = await fetch(`${API}/cheatsheet/${currentISA}`);
+        const lang = encodeURIComponent(cheatsheetLang || 'en');
+        const res = await fetch(`${API}/cheatsheet/${currentISA}?lang=${lang}`);
         const data = await res.json();
-        if (data.error) return;
-        renderCheatsheet(data.instructions);
-        cheatTitle.textContent = `${currentISA.toUpperCase()} Instructions`;
+        if (data.error) {
+            // A stale saved language (or a removed locale file) must not leave
+            // the panel blank: fall back to English once.
+            if (res.status === 400 && cheatsheetLang !== 'en') {
+                cheatsheetLang = 'en';
+                localStorage.setItem('cpu_sim_lang', 'en');
+                return loadCheatsheet();
+            }
+            console.error('Cheatsheet error:', data.error);
+            return;
+        }
+        cheatsheetLang = data.language || 'en';
+        localStorage.setItem('cpu_sim_lang', cheatsheetLang);
+        const ui = data.ui || {};
+        const isaLabel = currentISA.toUpperCase();
+        cheatTitle.textContent = `${isaLabel} \u00b7 ${ui.title || 'Instruction Reference'}`;
+        cheatSubtitle.textContent = (ui.subtitle || '')
+            .replace('{isa}', isaLabel)
+            .replace('{count}', String(data.instructions.length));
+        cheatLangLbl.textContent = ui.language_label || 'Language';
+        populateCheatsheetLanguages(data.languages, cheatsheetLang);
+        renderCheatsheet(data.instructions, ui);
     } catch (e) {
         console.error('Cheatsheet load failed:', e);
     }
 }
 
-function renderCheatsheet(instructions) {
+function populateCheatsheetLanguages(languages, current) {
+    if (!Array.isArray(languages) || !cheatLang) return;
+    const signature = languages.map(l => l.code).join(',');
+    if (cheatLang.dataset.signature !== signature) {
+        cheatLang.innerHTML = '';
+        for (const l of languages) {
+            const opt = document.createElement('option');
+            opt.value = l.code;
+            opt.textContent = (l.native_name && l.native_name !== l.name)
+                ? `${l.name} (${l.native_name})` : (l.name || l.code);
+            cheatLang.appendChild(opt);
+        }
+        cheatLang.dataset.signature = signature;
+    }
+    cheatLang.value = current;
+}
+
+function renderCheatsheet(instructions, ui) {
+    ui = ui || {};
     const grouped = {};
     instructions.forEach(instr => {
         if (!grouped[instr.category]) grouped[instr.category] = [];
         grouped[instr.category].push(instr);
     });
+    const exampleLabel = ui.example_label || 'Example';
 
     let html = '';
     for (const [cat, instrs] of Object.entries(grouped)) {
-        html += `<div class="cheatsheet-category"><h3>${cat}</h3>`;
+        html += `<div class="cheatsheet-category"><h3>${escapeCheatsheetHtml(cat)}</h3>`;
         for (const i of instrs) {
             html += `<div class="cheatsheet-entry">
-                <span class="cheatsheet-mnemonic">${i.mnemonic}</span>
-                <span class="cheatsheet-syntax">${i.syntax}</span>
-                <div class="cheatsheet-desc">${i.description}</div>
-            </div>`;
+                <span class="cheatsheet-mnemonic">${escapeCheatsheetHtml(i.mnemonic)}</span>
+                <span class="cheatsheet-syntax">${escapeCheatsheetHtml(i.syntax)}</span>
+                <div class="cheatsheet-desc">${escapeCheatsheetHtml(i.description)}</div>`;
+            if (i.details) {
+                html += `<div class="cheatsheet-details">${escapeCheatsheetHtml(i.details)}</div>`;
+            }
+            if (i.example) {
+                html += `<div class="cheatsheet-example"><span class="cheatsheet-example__label">${escapeCheatsheetHtml(exampleLabel)}:</span> <code>${escapeCheatsheetHtml(i.example)}</code></div>`;
+            }
+            html += '</div>';
         }
         html += '</div>';
     }
     cheatContent.innerHTML = html;
+}
+
+if (cheatLang) {
+    cheatLang.addEventListener('change', () => {
+        cheatsheetLang = cheatLang.value || 'en';
+        localStorage.setItem('cpu_sim_lang', cheatsheetLang);
+        loadCheatsheet();
+    });
 }
 
 // ── Lanes control ────────────────────────────────────────────────
@@ -942,7 +1015,7 @@ cachePresetBtns.forEach(btn => {
 [cachePolicySel, cacheWriteSel, cacheTimingChk].forEach(el => {
     if (el) el.addEventListener('change', () => { if (cycleData.length) runSimulation(); });
 });
-loadCacheMeta();
+const cacheMetaReady = loadCacheMeta();
 
 // ── Wire-layer toggles (OoO renderer declutter) ──────────────────
 // Each chip persists to localStorage key cpu_sim_ooo_layer_<name>; visible by
@@ -983,21 +1056,22 @@ function getPresetName() {
 
 // ── Layout selection ─────────────────────────────────────────────
 function getLayoutForModel(model) {
+    const isa = isaSel.value;
     try {
-        if (model === 'single_cycle' && window.getSingleCycleLayout) {
-            return window.getSingleCycleLayout();
+        if ((model === 'single_cycle' || model === 'configurable') && window.getSingleCycleLayout) {
+            return window.getSingleCycleLayout(isa);
         }
         if (model === 'pipeline' && window.getPipelineLayout) {
-            return window.getPipelineLayout();
+            return window.getPipelineLayout(isa);
         }
         if (model === 'superscalar' && window.getSuperscalarLayout) {
-            return window.getSuperscalarLayout(numLanes);
+            return window.getSuperscalarLayout(numLanes, isa);
         }
         if (model === 'ooo' && window.getOoOLayout) {
-            return window.getOoOLayout();
+            return window.getOoOLayout(isa);
         }
         if (model === 'multicycle' && window.getMulticycleLayout) {
-            return window.getMulticycleLayout();
+            return window.getMulticycleLayout(isa);
         }
     } catch (e) {
         console.warn('Layout template error, falling back to auto:', e);
@@ -1156,6 +1230,7 @@ function displayCycle(idx) {
     }
 
     updateRegisters(state);
+    updateFlags(state);
     updateMemoryView(state);
     if (fullMemOpen) renderFullMem(state);
     updateCacheView(state);
@@ -1229,6 +1304,85 @@ function updateRegisters(state) {
         html += '</div>';
     }
     regPanel.innerHTML = html;
+}
+
+// ── Condition flags (ARM NZCV / x86 EFLAGS) ──────────────────────
+// RISC-V has no flags register. The ARM/x86 datapath models the zero,
+// sign and signed-overflow flags; C/CF remains unmodeled (shown as —).
+function flagsSource(state) {
+    if (!state) return null;
+    return state.committed_flags || state.flags_reg || null;
+}
+
+function flagsResultValue(flags) {
+    const raw = flags.result;
+    if (typeof raw === 'number') return raw >>> 0;
+    if (typeof raw === 'string') {
+        const n = parseInt(raw, 16);
+        return Number.isFinite(n) ? (n >>> 0) : 0;
+    }
+    return 0;
+}
+
+function updateFlags(state) {
+    if (!flagsSection) return;
+    const flags = flagsSource(state);
+    if (!flags || flags.zero === undefined) {
+        flagsSection.style.display = 'none';
+        return;
+    }
+    const isX86 = currentISA === 'x86';
+    flagsSection.style.display = '';
+    flagsTitle.textContent = isX86 ? 'EFLAGS' : 'NZCV';
+
+    const result = flagsResultValue(flags);
+    const zero = Number(flags.zero) ? 1 : 0;
+    const overflow = Number(flags.overflow) ? 1 : 0;
+    const negative = (result >>> 31) & 1;
+
+    const prev = flagsSource(currentCycle > 0 ? cycleData[currentCycle - 1] : null);
+    const prevNeg = prev ? ((flagsResultValue(prev) >>> 31) & 1) : null;
+    const prevZero = prev ? (Number(prev.zero) ? 1 : 0) : null;
+    const prevOverflow = prev ? (Number(prev.overflow) ? 1 : 0) : null;
+
+    const changed = (now, before) => before !== null && before !== now;
+    const bits = isX86
+        ? [
+            { name: 'SF', on: negative, was: prevNeg,
+              desc: 'Sign flag: result is negative' },
+            { name: 'ZF', on: zero, was: prevZero,
+              desc: 'Zero flag: result is zero' },
+            { name: 'CF', on: null, desc: 'Carry flag (not modeled by this simulator)' },
+            { name: 'OF', on: overflow, was: prevOverflow,
+              desc: 'Overflow flag: signed arithmetic overflow' },
+        ]
+        : [
+            { name: 'N', on: negative, was: prevNeg,
+              desc: 'Negative: result < 0' },
+            { name: 'Z', on: zero, was: prevZero,
+              desc: 'Zero: result = 0' },
+            { name: 'C', on: null, desc: 'Carry (not modeled by this simulator)' },
+            { name: 'V', on: overflow, was: prevOverflow,
+              desc: 'Overflow: signed arithmetic overflow' },
+        ];
+
+    let html = '<div class="flags-chips">';
+    for (const b of bits) {
+        let cls = 'flag-chip';
+        let val = '—';
+        if (b.on !== null) {
+            cls += b.on ? ' flag-chip--on' : ' flag-chip--off';
+            if (changed(b.on, b.was)) cls += ' flag-chip--changed';
+            val = b.on ? '1' : '0';
+        } else {
+            cls += ' flag-chip--na';
+        }
+        html += `<span class="${cls}" title="${b.desc}">${b.name}<b>${val}</b></span>`;
+    }
+    html += '</div>';
+    html += '<div class="flags-meta"><span class="flags-meta__k">last flag-set result</span>'
+          + `<span class="flags-meta__v">0x${result.toString(16).padStart(8, '0')}</span></div>`;
+    flagsPanel.innerHTML = html;
 }
 
 // ── Pipeline view ────────────────────────────────────────────────
@@ -2664,7 +2818,11 @@ async function runSimulation() {
         await startLiveRun(body);
         return;
     }
+    await runFiniteSimulation(body);
+}
 
+async function runFiniteSimulation(body) {
+    const autoCycles = !!body.run_to_completion;
     try {
         btnRun.disabled = true;
         btnRun.textContent = 'Running...';
@@ -2682,6 +2840,8 @@ async function runSimulation() {
         if (data.reg_names) currentRegNames = data.reg_names;
 
         cycleData = data.cycles;
+        lastRunRequest = body;
+        lastRunKind = 'finite';
         if (window.DevicesUI && DevicesUI.onRun) DevicesUI.onRun(data);
         if (data.time_model) updateCfgReadout(data.time_model);
         updateCacheReadout(data.cache_stats);
@@ -2766,6 +2926,10 @@ function stopLiveSession() {
             body: JSON.stringify({session: sid}),
         }).catch(() => {});
     }
+    if (lastRunKind === 'live') {
+        lastRunRequest = null;
+        lastRunKind = null;
+    }
     if (btnRun.textContent === 'Stop') btnRun.textContent = 'Run';
 }
 
@@ -2795,6 +2959,8 @@ async function startLiveRun(body) {
         displayCycle(0);
         restoreCycleAfterRun = null;
         liveSession = data.session;
+        lastRunRequest = body;
+        lastRunKind = 'live';
         btnRun.textContent = 'Stop';
         liveTimer = setTimeout(liveTick, liveSpeed().poll);
     } catch (e) {
@@ -2807,12 +2973,12 @@ async function startLiveRun(body) {
 
 async function liveTick() {
     liveTimer = null;
-    if (!liveSession) return;
+    if (!liveSession) return false;
     if (liveInFlight) {
         // A previous session's tick was still returning when this one was
         // scheduled (Run->Stop->Run); retry rather than stall the new session.
         liveTimer = setTimeout(liveTick, 50);
-        return;
+        return false;
     }
     liveInFlight = true;
     const sid = liveSession;
@@ -2825,13 +2991,14 @@ async function liveTick() {
                                   snapshot: liveSnapshot()}),
         });
         const data = await res.json();
-        if (liveSession !== sid) return;   // stopped while this tick was queued
-        if (data.error) { stopLiveSession(); return; }
+        if (liveSession !== sid) return false;   // stopped while this tick was queued
+        if (data.error) { stopLiveSession(); return false; }
         if (data.cache_stats) updateCacheReadout(data.cache_stats);
         appendLiveStates(data.cycles || []);
     } catch (e) {
         console.warn('Live tick failed:', e);
         stopLiveSession();
+        return false;
     } finally {
         liveInFlight = false;
         // Self-schedule: the wait starts after the response, so it never
@@ -2840,6 +3007,7 @@ async function liveTick() {
             liveTimer = setTimeout(liveTick, liveSpeed().poll);
         }
     }
+    return true;
 }
 
 function appendLiveStates(states) {
@@ -3025,8 +3193,169 @@ document.getElementById('btn-copy-mem').addEventListener('click', () => {
     });
 });
 
+// ── Navigation state ───────────────────────────────────────────────
+function snapshotRunSettings() {
+    return {
+        cycles: numCyclesIn ? numCyclesIn.value : null,
+        budget: cycleBudgetSel ? cycleBudgetSel.value : null,
+        auto: !!(autoCyclesChk && autoCyclesChk.checked),
+        cfg: cfgCosts(),
+        cache: cacheEnableChk ? {
+            enabled: cacheEnableChk.checked,
+            config: cacheRequestConfig(),
+        } : null,
+    };
+}
+
+async function restoreRunSettings(settings) {
+    if (!settings || typeof settings !== 'object') return;
+    if (autoCyclesChk) autoCyclesChk.checked = !!settings.auto;
+    if (cycleBudgetSel && settings.budget != null) {
+        const value = String(settings.budget);
+        if (Array.from(cycleBudgetSel.options).some(o => o.value === value)) {
+            cycleBudgetSel.value = value;
+        }
+    }
+    if (numCyclesIn && settings.cycles != null) numCyclesIn.value = String(settings.cycles);
+    if (numCyclesIn) {
+        numCyclesIn.disabled = !!(autoCyclesChk && autoCyclesChk.checked)
+            || !!(cycleBudgetSel && cycleBudgetSel.value === 'live');
+    }
+    syncLiveControls();
+
+    if (settings.cfg && typeof settings.cfg === 'object') {
+        cfgRanges.forEach(r => {
+            const value = parseInt(settings.cfg[r.dataset.class], 10);
+            if (Number.isFinite(value)) r.value = value;
+        });
+        cfgSyncLabels();
+    }
+
+    const cache = settings.cache;
+    if (cache && cacheEnableChk) {
+        cacheEnableChk.checked = !!cache.enabled;
+        if (cache.config && typeof cache.config === 'object') {
+            await cacheMetaReady;
+            for (const key of ['size_kb', 'line_bytes', 'assoc', 'miss_penalty']) {
+                if (cache.config[key] != null) cacheSetKnob(key, cache.config[key]);
+            }
+            if (cachePolicySel && cache.config.policy) {
+                cachePolicySel.value = cache.config.policy;
+            }
+            if (cacheWriteSel && cache.config.write_policy) {
+                cacheWriteSel.value = cache.config.write_policy;
+            }
+            if (cacheTimingChk) cacheTimingChk.checked = !!cache.config.timing_enabled;
+        }
+        if (cacheBody) cacheBody.style.display = cacheEnableChk.checked ? 'block' : 'none';
+        cacheSyncLabels();
+        cacheSyncTimingAvailability();
+        if (!cacheEnableChk.checked) updateCacheReadout(null);
+    }
+}
+
+function saveNavigationState() {
+    try {
+        sessionStorage.setItem(NAV_STATE_KEY, JSON.stringify({
+            version: 1,
+            isa: currentISA,
+            model: currentModel,
+            inputMode: currentInputMode,
+            program: progInput.value,
+            listingVisible,
+            currentCycle,
+            settings: snapshotRunSettings(),
+            compiler: window.CompilerTab && CompilerTab.snapshot
+                ? CompilerTab.snapshot() : null,
+            devices: window.DevicesUI && DevicesUI.snapshot
+                ? DevicesUI.snapshot() : null,
+            run: lastRunRequest ? {kind: lastRunKind, request: lastRunRequest} : null,
+            liveSession,
+        }));
+    } catch (e) {
+        console.warn('Could not save simulator navigation state:', e);
+    }
+}
+
+function loadNavigationState() {
+    try {
+        const raw = sessionStorage.getItem(NAV_STATE_KEY);
+        if (!raw) return null;
+        const saved = JSON.parse(raw);
+        if (!saved || saved.version !== 1
+                || saved.isa !== currentISA || saved.model !== currentModel) {
+            sessionStorage.removeItem(NAV_STATE_KEY);
+            return null;
+        }
+        if (saved.run && saved.run.request
+                && saved.run.request.preset !== `${currentISA}/${currentModel}`) {
+            sessionStorage.removeItem(NAV_STATE_KEY);
+            return null;
+        }
+        return saved;
+    } catch (e) {
+        console.warn('Could not restore simulator navigation state:', e);
+        return null;
+    }
+}
+
+async function restoreNavigationState(saved) {
+    await restoreRunSettings(saved.settings);
+    if (window.CompilerTab && CompilerTab.restore) CompilerTab.restore(saved.compiler);
+    if (window.DevicesUI && DevicesUI.restore) DevicesUI.restore(saved.devices);
+
+    const mode = saved.inputMode === 'hex' || saved.inputMode === 'c'
+        ? saved.inputMode : 'asm';
+    if (mode !== currentInputMode) switchInputMode(mode);
+    if (typeof saved.program === 'string') progInput.value = saved.program;
+
+    if (!saved.run || !saved.run.request) {
+        if (saved.listingVisible === false) hideProgramListing();
+        return;
+    }
+
+    if (saved.run.kind === 'finite') {
+        restoreCycleAfterRun = Number.isFinite(saved.currentCycle) ? saved.currentCycle : 0;
+        await runFiniteSimulation(saved.run.request);
+        if (saved.listingVisible === false) hideProgramListing();
+        return;
+    }
+
+    if (saved.run.kind === 'live') {
+        const request = saved.run.request;
+        if (typeof saved.liveSession === 'string' && saved.liveSession) {
+            lastRunRequest = request;
+            lastRunKind = 'live';
+            liveSession = saved.liveSession;
+            btnRun.textContent = 'Stop';
+            slider.disabled = false;
+            btnPrev.disabled = false;
+            btnNext.disabled = false;
+            btnPlay.disabled = false;
+            buildInstructionListing();
+            if (saved.listingVisible) showProgramListing();
+            const resumed = await liveTick();
+            if (!resumed) {
+                console.info('Saved live session expired; restarting from its request.');
+                await startLiveRun(request);
+            }
+        } else {
+            await startLiveRun(request);
+        }
+        if (saved.listingVisible === false) hideProgramListing();
+    }
+}
+
+if (btnLab) btnLab.addEventListener('click', saveNavigationState);
+window.addEventListener('pagehide', saveNavigationState);
+
 // ── Initialization ───────────────────────────────────────────────
 async function init() {
+    const labHandoff = !!window.__labHandoffActive;
+    if (labHandoff) {
+        delete window.__labHandoffActive;
+        try { sessionStorage.removeItem(NAV_STATE_KEY); } catch (_) { /* storage blocked */ }
+    }
     try {
         const res = await fetch(`${API}/isa/${currentISA}`);
         const info = await res.json();
@@ -3060,6 +3389,10 @@ async function init() {
     // Initialize the Core-C compiler tab (null-guarded inside the module).
     if (typeof CompilerTab !== 'undefined' && CompilerTab.init) {
         CompilerTab.init();
+    }
+    if (!labHandoff) {
+        const saved = loadNavigationState();
+        if (saved) await restoreNavigationState(saved);
     }
 }
 

@@ -13,7 +13,9 @@
 
 /* global window */
 
-function getOoOLayout() {
+function getOoOLayout(isa) {
+    const isArm = isa === 'arm';
+    const hasFlags = isArm || isa === 'x86';
     const W = 1310;
     const H = 790;
 
@@ -36,6 +38,9 @@ function getOoOLayout() {
     const COL_REGFILE = 610;
     const COL_DMEM    = 1030;
     const COL_WB      = 1030;
+    const FLAGS_Y     = EXEC_Y + 70;
+    const FLAG_MUX_Y  = EXEC_Y + 116;
+    const pc4Port     = isa === 'x86' ? 'pc_plus_len' : 'pc4_out';
 
     // -- Derived shortcuts ---------------------------------------------- //
     // decode right edge = COL3+130 = 510
@@ -174,20 +179,11 @@ function getOoOLayout() {
                 a:      { side: 'left',  offset: 0.3  },
                 b:      { side: 'left',  offset: 0.7  },
                 op:     { side: 'top',   offset: 0.5  },
-                result: { side: 'right', offset: 0.35 },
-                zero:   { side: 'right', offset: 0.7  },
+                result:   { side: 'right', offset: 0.35 },
+                zero:     { side: 'right', offset: 0.6  },
+                overflow: { side: 'right', offset: 0.85 },
             },
         },
-        flags_reg: {
-            x: COL_ALU, y: EXEC_Y + 70, w: 120, h: 38,
-            shape: 'rect', label: 'Flags Register', category: 'execute',
-            ports: {
-                alu_zero_in:   { side: 'top',  offset: 0.3 },
-                alu_result_in: { side: 'top',  offset: 0.7 },
-                zero_out:      { side: 'left', offset: 0.5 },
-            },
-        },
-
         // ============================================================== //
         //  Data Memory + Writeback (right side)                           //
         // ============================================================== //
@@ -224,14 +220,20 @@ function getOoOLayout() {
                 dispatch_rd:        { side: 'top',    offset: 0.30 },
                 dispatch_pc:        { side: 'top',    offset: 0.45 },
                 dispatch_is_branch: { side: 'top',    offset: 0.60 },
+                dispatch_write_flags: { side: 'top', offset: 0.72 },
                 dispatch_tag:       { side: 'top',    offset: 0.80 },
                 complete_en:        { side: 'right',  offset: 0.15 },
                 complete_tag:       { side: 'right',  offset: 0.35 },
                 complete_value:     { side: 'right',  offset: 0.55 },
+                complete_overflow:  { side: 'right',  offset: 0.62 },
                 commit_en:          { side: 'right',  offset: 0.70 },
                 commit_rd:          { side: 'right',  offset: 0.80 },
                 commit_value:       { side: 'right',  offset: 0.90 },
+                commit_overflow:    { side: 'bottom', offset: 0.25 },
+                commit_write_flags: { side: 'bottom', offset: 0.40 },
+                commit_reg_write:   { side: 'bottom', offset: 0.65 },
                 commit_tag:         { side: 'bottom', offset: 0.50 },
+                empty:              { side: 'bottom', offset: 0.85 },
                 flush:              { side: 'left',   offset: 0.50 },
             },
         },
@@ -264,13 +266,91 @@ function getOoOLayout() {
                 branch_cond:  { side: 'left',   offset: 0.4  },
                 jal:          { side: 'left',   offset: 0.6  },
                 jalr:         { side: 'left',   offset: 0.8  },
-                alu_zero:     { side: 'right',  offset: 0.3  },
-                alu_result:   { side: 'right',  offset: 0.6  },
-                next_pc:      { side: 'bottom', offset: 0.3  },
-                branch_taken: { side: 'bottom', offset: 0.7  },
+                alu_zero:     { side: 'right',  offset: 0.25 },
+                alu_result:   { side: 'right',  offset: 0.5  },
+                alu_overflow: { side: 'right',  offset: 0.75 },
+                rob_empty:    { side: 'top',    offset: 0.9  },
+                next_pc:      { side: 'bottom', offset: 0.25 },
+                branch_taken: { side: 'bottom', offset: 0.5  },
+                stall:        { side: 'left',   offset: 0.95 },
+                is_control:   { side: 'bottom', offset: 0.75 },
             },
         },
     };
+
+    if (isa === 'x86') {
+        const pc4 = components.fetch.ports.pc4_out;
+        delete components.fetch.ports.pc4_out;
+        components.fetch.ports.pc_plus_len = pc4;
+        components.fetch.ports.instr_len = { side: 'top', offset: 0.5 };
+        components.decode.ports.pc_in = { side: 'left', offset: 0.2 };
+        components.decode.ports.instr_len = { side: 'right', offset: 0.05 };
+    }
+
+    if (isa !== 'x86') {
+        components.branch_alu = {
+            x: COL_ALU_MUX, y: FLAGS_Y, w: 120, h: 38,
+            shape: 'rect', label: isArm ? 'CBZ/CBNZ Comparator' : 'Branch Comparator',
+            category: 'execute',
+            ports: {
+                a:        { side: 'left',  offset: 0.3 },
+                b:        { side: 'left',  offset: 0.7 },
+                op:       { side: 'top',   offset: 0.5 },
+                result:   { side: 'right', offset: 0.25 },
+                zero:     { side: 'right', offset: 0.5 },
+                overflow: { side: 'right', offset: 0.75 },
+            },
+        };
+        if (!isArm) delete components.branch_alu.ports.overflow;
+    }
+    if (hasFlags) {
+        components.decode.ports[isArm ? 'sets_flags' : 'write_flags'] = {
+            side: 'bottom', offset: 0.55,
+        };
+        components.committed_flags = {
+            x: COL_ALU, y: FLAGS_Y, w: 140, h: 38,
+            shape: 'rect', label: isArm ? 'Committed Flags (V)' : 'Committed Flags (OF)',
+            category: 'ooo',
+            ports: {
+                commit_write_flags: { side: 'left',   offset: 0.2 },
+                commit_value:       { side: 'left',   offset: 0.45 },
+                commit_overflow:    { side: 'left',   offset: 0.7 },
+                zero_out:           { side: 'right',  offset: 0.25 },
+                result_out:         { side: 'right',  offset: 0.5 },
+                overflow_out:       { side: 'right',  offset: 0.75 },
+            },
+        };
+    }
+    if (isArm) {
+        components.decode.ports.branch_compare = { side: 'bottom', offset: 0.4 };
+        components.flagset_gate = {
+            x: COL3 + 170, y: FRONTEND_Y + 95, w: 46, h: 38,
+            shape: 'rect', label: 'Flag-set Gate', category: 'control',
+            ports: {
+                a:    { side: 'top',    offset: 0.3 },
+                b:    { side: 'top',    offset: 0.7 },
+                out:  { side: 'bottom', offset: 0.5 },
+            },
+        };
+        components.flag_mux = {
+            x: COL_ALU, y: FLAG_MUX_Y, w: 140, h: 38,
+            shape: 'mux', label: 'Branch Flag Mux', category: 'execute', direction: 'right',
+            ports: {
+                select:       { side: 'top',    offset: 0.1 },
+                a_zero:       { side: 'top',    offset: 0.3 },
+                a_result:     { side: 'top',    offset: 0.5 },
+                a_overflow:   { side: 'top',    offset: 0.7 },
+                b_zero:       { side: 'left',   offset: 0.25 },
+                b_result:     { side: 'left',   offset: 0.5 },
+                b_overflow:   { side: 'left',   offset: 0.75 },
+                zero_out:     { side: 'right',  offset: 0.25 },
+                result_out:   { side: 'right',  offset: 0.5 },
+                overflow_out: { side: 'right',  offset: 0.75 },
+            },
+        };
+    } else if (!hasFlags) {
+        delete components.branch.ports.alu_overflow;
+    }
 
     // ================================================================== //
     //  Wire helper: inline coordinate constants                           //
@@ -701,7 +781,7 @@ function getOoOLayout() {
             ],
         },
         {
-            from: 'fetch.pc4_out', to: 'branch.pc4', style: 'data',
+            from: `fetch.${pc4Port}`, to: 'branch.pc4', style: 'data',
             bus: 'branch', layer: 'control',
             path: [
                 [COL1 + 110, FRONTEND_Y + 36],
@@ -720,30 +800,6 @@ function getOoOLayout() {
                 [370, 130],
                 [370, EXEC_Y + 8],
                 [107, EXEC_Y + 8],
-            ],
-        },
-        {
-            from: 'alu.zero', to: 'branch.alu_zero', style: 'data',
-            bus: 'branch', layer: 'control',
-            path: [
-                [COL_ALU + 140, EXEC_Y + 42],
-                [COL_ALU + 150, EXEC_Y + 42],
-                [COL_ALU + 150, EXEC_Y + 80],
-                [195,           EXEC_Y + 80],
-                [195,           EXEC_Y + 21],
-                [170,           EXEC_Y + 21],
-            ],
-        },
-        {
-            from: 'alu.result', to: 'branch.alu_result', style: 'data',
-            bus: 'branch', layer: 'control',
-            path: [
-                [COL_ALU + 140, EXEC_Y + 21],
-                [COL_ALU + 155, EXEC_Y + 21],
-                [COL_ALU + 155, EXEC_Y + 85],
-                [200,           EXEC_Y + 85],
-                [200,           EXEC_Y + 38],
-                [170,           EXEC_Y + 38],
             ],
         },
         // Branch → Fetch feedback
@@ -832,7 +888,7 @@ function getOoOLayout() {
             ],
         },
         {
-            from: 'fetch.pc4_out', to: 'wb.pc4_in', style: 'data', layer: 'data',
+            from: `fetch.${pc4Port}`, to: 'wb.pc4_in', style: 'data', layer: 'data',
             path: [
                 [COL1 + 110, FRONTEND_Y + 36],
                 [166,        FRONTEND_Y + 36],
@@ -898,6 +954,433 @@ function getOoOLayout() {
         },
     ];
 
+    wires.push(
+        {
+            from: 'decode.imm', to: 'alu_mux.imm', style: 'data', bus: 'execute', layer: 'data',
+            path: [
+                [510, FRONTEND_Y + 39],
+                [558, FRONTEND_Y + 39],
+                [558, 394],
+                [670, 394],
+                [670, EXEC_Y + 54],
+                [COL_ALU_MUX, EXEC_Y + 54],
+            ],
+        },
+        {
+            from: 'decode.use_pc', to: 'alu_mux.use_pc', style: 'control', bus: 'execute', layer: 'control',
+            path: [
+                [COL3 + 7, FRONTEND_Y + 65],
+                [COL3 + 7, 382],
+                [672, 382],
+                [672, 487],
+                [COL_ALU_MUX + 8, 487],
+                [COL_ALU_MUX + 8, EXEC_Y + 55],
+            ],
+        },
+        {
+            from: 'decode.alu_src', to: 'alu_mux.alu_src', style: 'control', bus: 'execute', layer: 'control',
+            path: [
+                [510, FRONTEND_Y + 57],
+                [562, FRONTEND_Y + 57],
+                [562, 390],
+                [666, 390],
+                [666, 487],
+                [COL_ALU_MUX + 20, 487],
+                [COL_ALU_MUX + 20, EXEC_Y + 55],
+            ],
+        },
+    );
+
+    if (isa !== 'x86') {
+        wires.push(
+        {
+            from: 'alu_mux.alu_a', to: 'branch_alu.a', style: 'data', bus: 'branch', layer: 'data',
+            path: [
+                [COL_ALU_MUX + 28, EXEC_Y + 26],
+                [720, EXEC_Y + 26],
+                [720, FLAGS_Y + 11],
+                [COL_ALU_MUX, FLAGS_Y + 11],
+            ],
+        },
+        {
+            from: 'alu_mux.alu_b', to: 'branch_alu.b', style: 'data', bus: 'branch', layer: 'data',
+            path: [
+                [COL_ALU_MUX + 28, EXEC_Y + 48],
+                [726, EXEC_Y + 48],
+                [726, FLAGS_Y + 27],
+                [COL_ALU_MUX, FLAGS_Y + 27],
+            ],
+        },
+        {
+            from: 'decode.alu_op', to: 'branch_alu.op', style: 'control', bus: 'branch', layer: 'control',
+            path: [
+                [510, FRONTEND_Y + 49],
+                [574, FRONTEND_Y + 49],
+                [574, 400],
+                [COL_ALU_MUX + 60, 400],
+                [COL_ALU_MUX + 60, FLAGS_Y],
+            ],
+        },
+        );
+    }
+
+    wires.push(
+        {
+            from: 'decode.branch', to: 'branch.branch', style: 'control', bus: 'branch', layer: 'control',
+            path: [
+                [COL3 + 65, FRONTEND_Y + 65],
+                [COL3 + 65, 186],
+                [194, 186],
+                [194, EXEC_Y + 16],
+                [COL1, EXEC_Y + 16],
+            ],
+        },
+        {
+            from: 'decode.branch_cond', to: 'branch.branch_cond', style: 'control', bus: 'branch', layer: 'control',
+            path: [
+                [COL3 + 85, FRONTEND_Y + 65],
+                [COL3 + 85, 192],
+                [198, 192],
+                [198, EXEC_Y + 27],
+                [COL1, EXEC_Y + 27],
+            ],
+        },
+        {
+            from: 'decode.jal', to: 'branch.jal', style: 'control', bus: 'branch', layer: 'control',
+            path: [
+                [COL3 + 98, FRONTEND_Y + 65],
+                [COL3 + 98, 198],
+                [202, 198],
+                [202, EXEC_Y + 38],
+                [COL1, EXEC_Y + 38],
+            ],
+        },
+        {
+            from: 'decode.jalr', to: 'branch.jalr', style: 'control', bus: 'branch', layer: 'control',
+            path: [
+                [COL3 + 111, FRONTEND_Y + 65],
+                [COL3 + 111, 204],
+                [206, 204],
+                [206, EXEC_Y + 49],
+                [COL1, EXEC_Y + 49],
+            ],
+        },
+        {
+            from: 'regfile.rs1_data', to: 'branch.rs1_data', style: 'data', bus: 'branch', layer: 'data',
+            path: [
+                [COL_REGFILE + 77, COMMIT_Y],
+                [COL_REGFILE + 77, 578],
+                [135, 578],
+                [135, EXEC_Y + 5],
+            ],
+        },
+        {
+            from: 'rob.empty', to: 'branch.rob_empty', style: 'control', bus: 'branch', layer: 'control',
+            path: [
+                [COL_ROB + 221, COMMIT_Y + 80],
+                [476, COMMIT_Y + 80],
+                [476, 594],
+                [156, 594],
+                [156, EXEC_Y + 5],
+            ],
+        },
+        {
+            from: 'branch.stall', to: 'fetch.stall', style: 'control', bus: 'branch', layer: 'control', label: 'stall',
+            path: [
+                [COL1, EXEC_Y + 47],
+                [20, EXEC_Y + 47],
+                [20, 50],
+                [COL1 + 55, 50],
+                [COL1 + 55, FRONTEND_Y],
+            ],
+        },
+    );
+
+    if (hasFlags) {
+        wires.push(
+            {
+                from: isArm ? 'flagset_gate.out' : 'decode.write_flags',
+                to: 'rob.dispatch_write_flags', style: 'control', bus: 'dispatch', layer: 'control',
+                label: isArm ? 'plain flag-setter' : 'write_flags',
+                path: isArm ? [
+                    [COL3 + 193, FRONTEND_Y + 133],
+                    [COL3 + 193, 580],
+                    [COL_ROB + 187, 580],
+                    [COL_ROB + 187, COMMIT_Y],
+                ] : [
+                    [COL3 + 72, FRONTEND_Y + 65],
+                    [COL3 + 72, 580],
+                    [COL_ROB + 187, 580],
+                    [COL_ROB + 187, COMMIT_Y],
+                ],
+            },
+            {
+                from: 'alu.overflow', to: 'rob.complete_overflow', style: 'control', bus: 'cdb', layer: 'cdb', label: 'OF',
+                path: [
+                    [COL_ALU + 140, EXEC_Y + 51],
+                    [1008, EXEC_Y + 51],
+                    [1008, 688],
+                    [472, 688],
+                    [472, COMMIT_Y + 50],
+                    [COL_ROB + 260, COMMIT_Y + 50],
+                ],
+            },
+            {
+                from: 'rob.commit_write_flags', to: 'committed_flags.commit_write_flags',
+                style: 'control', bus: 'commit', layer: 'commit', label: 'commit flags',
+                path: [
+                    [COL_ROB + 104, COMMIT_Y + 80],
+                    [COL_ROB + 104, 716],
+                    [806, 716],
+                    [806, FLAGS_Y + 8],
+                    [COL_ALU, FLAGS_Y + 8],
+                ],
+            },
+            {
+                from: 'rob.commit_value', to: 'committed_flags.commit_value',
+                style: 'data', bus: 'commit', layer: 'commit', label: 'commit value',
+                path: [
+                    [COL_ROB + 260, COMMIT_Y + 72],
+                    [466, COMMIT_Y + 72],
+                    [466, 708],
+                    [810, 708],
+                    [810, FLAGS_Y + 17],
+                    [COL_ALU, FLAGS_Y + 17],
+                ],
+            },
+            {
+                from: 'rob.commit_overflow', to: 'committed_flags.commit_overflow',
+                style: 'control', bus: 'commit', layer: 'commit', label: 'commit OF',
+                path: [
+                    [COL_ROB + 65, COMMIT_Y + 80],
+                    [COL_ROB + 65, 724],
+                    [802, 724],
+                    [802, FLAGS_Y + 27],
+                    [COL_ALU, FLAGS_Y + 27],
+                ],
+            },
+        );
+    }
+
+    if (isArm) {
+        wires.push(
+            {
+                from: 'decode.sets_flags', to: 'flagset_gate.a', style: 'control', bus: 'dispatch', layer: 'control',
+                label: 'sets_flags',
+                path: [
+                    [COL3 + 72, FRONTEND_Y + 65],
+                    [COL3 + 72, FRONTEND_Y + 80],
+                    [COL3 + 184, FRONTEND_Y + 80],
+                    [COL3 + 184, FRONTEND_Y + 95],
+                ],
+            },
+            {
+                from: 'decode.branch', to: 'flagset_gate.b', style: 'control', bus: 'dispatch', layer: 'control',
+                label: 'not branch',
+                path: [
+                    [COL3 + 65, FRONTEND_Y + 65],
+                    [COL3 + 65, FRONTEND_Y + 74],
+                    [COL3 + 202, FRONTEND_Y + 74],
+                    [COL3 + 202, FRONTEND_Y + 95],
+                ],
+            },
+            {
+                from: 'decode.branch_compare', to: 'flag_mux.select', style: 'control', bus: 'branch', layer: 'control',
+                path: [
+                    [COL3 + 52, FRONTEND_Y + 65],
+                    [COL3 + 52, 176],
+                    [566, 176],
+                    [566, 408],
+                    [810, 408],
+                    [810, 532],
+                    [834, 532],
+                    [834, FLAG_MUX_Y],
+                ],
+            },
+            {
+                from: 'branch_alu.zero', to: 'flag_mux.a_zero', style: 'control', bus: 'branch', layer: 'control',
+                path: [
+                    [COL_ALU_MUX + 120, FLAGS_Y + 19],
+                    [810, FLAGS_Y + 19],
+                    [810, 527],
+                    [862, 527],
+                    [862, FLAG_MUX_Y],
+                ],
+            },
+            {
+                from: 'branch_alu.result', to: 'flag_mux.a_result', style: 'data', bus: 'branch', layer: 'data',
+                path: [
+                    [COL_ALU_MUX + 120, FLAGS_Y + 10],
+                    [806, FLAGS_Y + 10],
+                    [806, 531],
+                    [890, 531],
+                    [890, FLAG_MUX_Y],
+                ],
+            },
+            {
+                from: 'branch_alu.overflow', to: 'flag_mux.a_overflow', style: 'control', bus: 'branch', layer: 'control', label: 'V',
+                path: [
+                    [COL_ALU_MUX + 120, FLAGS_Y + 29],
+                    [814, FLAGS_Y + 29],
+                    [814, 533],
+                    [918, 533],
+                    [918, FLAG_MUX_Y],
+                ],
+            },
+            {
+                from: 'committed_flags.zero_out', to: 'flag_mux.b_zero', style: 'control', bus: 'branch', layer: 'control',
+                path: [
+                    [COL_ALU + 140, FLAGS_Y + 10],
+                    [974, FLAGS_Y + 10],
+                    [974, 530],
+                    [806, 530],
+                    [806, FLAG_MUX_Y + 10],
+                    [COL_ALU, FLAG_MUX_Y + 10],
+                ],
+            },
+            {
+                from: 'committed_flags.result_out', to: 'flag_mux.b_result', style: 'data', bus: 'branch', layer: 'data',
+                path: [
+                    [COL_ALU + 140, FLAGS_Y + 19],
+                    [978, FLAGS_Y + 19],
+                    [978, 534],
+                    [802, 534],
+                    [802, FLAG_MUX_Y + 19],
+                    [COL_ALU, FLAG_MUX_Y + 19],
+                ],
+            },
+            {
+                from: 'committed_flags.overflow_out', to: 'flag_mux.b_overflow', style: 'control', bus: 'branch', layer: 'control', label: 'V',
+                path: [
+                    [COL_ALU + 140, FLAGS_Y + 29],
+                    [982, FLAGS_Y + 29],
+                    [982, 532],
+                    [798, 532],
+                    [798, FLAG_MUX_Y + 29],
+                    [COL_ALU, FLAG_MUX_Y + 29],
+                ],
+            },
+            {
+                from: 'flag_mux.zero_out', to: 'branch.alu_zero', style: 'control', bus: 'branch', layer: 'control',
+                path: [
+                    [COL_ALU + 140, FLAG_MUX_Y + 10],
+                    [992, FLAG_MUX_Y + 10],
+                    [992, 584],
+                    [184, 584],
+                    [184, EXEC_Y + 19],
+                    [170, EXEC_Y + 19],
+                ],
+            },
+            {
+                from: 'flag_mux.result_out', to: 'branch.alu_result', style: 'data', bus: 'branch', layer: 'data',
+                path: [
+                    [COL_ALU + 140, FLAG_MUX_Y + 19],
+                    [996, FLAG_MUX_Y + 19],
+                    [996, 588],
+                    [188, 588],
+                    [188, EXEC_Y + 32.5],
+                    [170, EXEC_Y + 32.5],
+                ],
+            },
+            {
+                from: 'flag_mux.overflow_out', to: 'branch.alu_overflow', style: 'control', bus: 'branch', layer: 'control', label: 'V',
+                path: [
+                    [COL_ALU + 140, FLAG_MUX_Y + 29],
+                    [1000, FLAG_MUX_Y + 29],
+                    [1000, 592],
+                    [192, 592],
+                    [192, EXEC_Y + 46.25],
+                    [170, EXEC_Y + 46.25],
+                ],
+            },
+        );
+    } else if (isa === 'x86') {
+        wires.push(
+            {
+                from: 'committed_flags.zero_out', to: 'branch.alu_zero', style: 'control', bus: 'branch', layer: 'control',
+                path: [
+                    [COL_ALU + 140, FLAGS_Y + 10],
+                    [972, FLAGS_Y + 10],
+                    [972, 580],
+                    [184, 580],
+                    [184, EXEC_Y + 19],
+                    [170, EXEC_Y + 19],
+                ],
+            },
+            {
+                from: 'committed_flags.result_out', to: 'branch.alu_result', style: 'data', bus: 'branch', layer: 'data',
+                path: [
+                    [COL_ALU + 140, FLAGS_Y + 19],
+                    [976, FLAGS_Y + 19],
+                    [976, 584],
+                    [188, 584],
+                    [188, EXEC_Y + 32.5],
+                    [170, EXEC_Y + 32.5],
+                ],
+            },
+            {
+                from: 'committed_flags.overflow_out', to: 'branch.alu_overflow', style: 'control', bus: 'branch', layer: 'control', label: 'OF',
+                path: [
+                    [COL_ALU + 140, FLAGS_Y + 29],
+                    [980, FLAGS_Y + 29],
+                    [980, 588],
+                    [192, 588],
+                    [192, EXEC_Y + 46.25],
+                    [170, EXEC_Y + 46.25],
+                ],
+            },
+        );
+    } else {
+        wires.push(
+            {
+                from: 'branch_alu.zero', to: 'branch.alu_zero', style: 'control', bus: 'branch', layer: 'control',
+                path: [
+                    [COL_ALU_MUX + 120, FLAGS_Y + 19],
+                    [812, FLAGS_Y + 19],
+                    [812, 580],
+                    [184, 580],
+                    [184, EXEC_Y + 19],
+                    [170, EXEC_Y + 19],
+                ],
+            },
+            {
+                from: 'branch_alu.result', to: 'branch.alu_result', style: 'data', bus: 'branch', layer: 'data',
+                path: [
+                    [COL_ALU_MUX + 120, FLAGS_Y + 10],
+                    [808, FLAGS_Y + 10],
+                    [808, 584],
+                    [188, 584],
+                    [188, EXEC_Y + 32.5],
+                    [170, EXEC_Y + 32.5],
+                ],
+            },
+        );
+    }
+
+    if (isa === 'x86') {
+        wires.push(
+            {
+                from: 'fetch.pc_out', to: 'decode.pc_in', style: 'data', layer: 'data',
+                path: [
+                    [COL1 + 110, FRONTEND_Y + 19],
+                    [174, FRONTEND_Y + 19],
+                    [174, FRONTEND_Y + 13],
+                    [COL3, FRONTEND_Y + 13],
+                ],
+            },
+            {
+                from: 'decode.instr_len', to: 'fetch.instr_len', style: 'control', layer: 'control', label: 'length',
+                path: [
+                    [510, FRONTEND_Y + 3],
+                    [522, FRONTEND_Y + 3],
+                    [522, 48],
+                    [COL1 + 55, 48],
+                    [COL1 + 55, FRONTEND_Y],
+                ],
+            },
+        );
+    }
+
     // ================================================================== //
     //  Annotations                                                         //
     // ================================================================== //
@@ -919,8 +1402,15 @@ function getOoOLayout() {
         },
         {
             type: 'dashed_box',
-            x: COL_ALU_MUX - 10, y: EXEC_Y - 15, w: 320, h: 90,
+            x: COL_ALU_MUX - 10, y: EXEC_Y - 15, w: 320, h: 80,
             text: 'Execution', color: '#a78bfa',
+        },
+        {
+            type: 'dashed_box',
+            x: COL_ALU_MUX - 10, y: FLAGS_Y - 6, w: 310, h: 96,
+            text: isArm ? 'Branch comparison and committed flags (V)'
+                : (isa === 'x86' ? 'Committed flags (OF)' : 'Branch comparison'),
+            color: '#a78bfa',
         },
         {
             type: 'dashed_box',

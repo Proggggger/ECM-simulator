@@ -1,4 +1,4 @@
-from sim.component.base import ComponentBase, Port, to_signed32
+from sim.component.base import ComponentBase, Port
 from sim.core.signals import BranchCond
 
 
@@ -11,8 +11,8 @@ class BranchResolutionUnit(ComponentBase):
     * ``"slt"`` (RISC-V): the decoder feeds a set-less-than result, so the
       comparison answer is bit 0 of ``alu_result``.
     * ``"sub"`` (ARM / x86): the branch reads a subtraction (CMP/SUBS) result
-      from the flags register, so the answer comes from the *sign* of
-      ``alu_result`` (plus the zero flag for LE/GT).
+      from the flags register, so signed less-than is the result sign XOR the
+      overflow flag (plus the zero flag for LE/GT).
     """
     name = "branch_resolution"
     ui_label = "Branch Resolution"
@@ -28,6 +28,7 @@ class BranchResolutionUnit(ComponentBase):
         "jalr":            Port(1,  "in",  "JALR instruction"),
         "alu_zero":        Port(1,  "in",  "ALU zero flag"),
         "alu_result":      Port(32, "in",  "ALU result"),
+        "alu_overflow":    Port(1,  "in",  "ALU signed overflow flag"),
         "predicted_taken": Port(1,  "in",  "Prediction from branch predictor"),
         "rob_empty":       Port(1,  "in",  "OoO: ROB is drained (operands/flags settled)"),
         "next_pc":         Port(32, "out", "Next program counter"),
@@ -54,8 +55,8 @@ class BranchResolutionUnit(ComponentBase):
             # RISC-V: alu_result is a 0/1 set-less-than value; bit 0 == (a < b).
             lt = bool(self["alu_result"] & 1)
         else:
-            # ARM/x86: alu_result is (a - b); a < b  <=>  signed(a - b) < 0.
-            lt = to_signed32(self["alu_result"]) < 0
+            sign = (self["alu_result"] >> 31) & 1
+            lt = bool(sign ^ self["alu_overflow"])
         if cond == BranchCond.LT:
             return 1 if lt else 0
         if cond == BranchCond.GE:

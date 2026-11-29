@@ -109,6 +109,12 @@ class TestExampleResults(unittest.TestCase):
                     fpath = os.path.join(dirpath, fname)
                     rel = os.path.relpath(fpath, PROGRAMS_DIR)
 
+                    # Device demos need a device-enabled run and (for keyboard/
+                    # buttons) scripted input, so their Expected headers cannot
+                    # hold here. tests/test_devices.py is their checker.
+                    if rel.replace(os.sep, "/").split("/")[1] == "devices":
+                        continue
+
                     with open(fpath) as f:
                         text = f.read()
 

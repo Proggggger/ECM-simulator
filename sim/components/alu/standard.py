@@ -78,8 +78,19 @@ class StandardALU(ALUBase):
         else:
             r = 0
 
-        self["result"] = r & M32
-        self["zero"] = 1 if (r & M32) == 0 else 0
+        result = r & M32
+        overflow = 0
+        sign_a = (a >> 31) & 1
+        sign_b = (b >> 31) & 1
+        sign_r = (result >> 31) & 1
+        if op == AluOp.ADD:
+            overflow = 1 if sign_a == sign_b and sign_r != sign_a else 0
+        elif op == AluOp.SUB:
+            overflow = 1 if sign_a != sign_b and sign_r != sign_a else 0
+
+        self["result"] = result
+        self["zero"] = 1 if result == 0 else 0
+        self["overflow"] = overflow
 
     def get_state(self):
         return {
@@ -88,4 +99,5 @@ class StandardALU(ALUBase):
             "op": ALU_OP_NAMES.get(self["op"], str(self["op"])),
             "result": self["result"],
             "zero": self["zero"],
+            "overflow": self["overflow"],
         }
