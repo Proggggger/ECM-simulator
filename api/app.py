@@ -35,10 +35,15 @@ ROOT = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, ROOT)
 
 from sim.component.topology import generate_topology
-from sim.runner_v2 import run_simulation, step_simulation, _arch_signature
+from sim.runner_v2 import (
+    run_simulation, step_simulation, _arch_signature, capture_console_events,
+)
 
 # ── Simulator registry — single source of truth lives in sim.harness ──
-from sim.harness import PRESETS, ISA_CONFIGS, PREDICTOR_CLASSES
+from sim.harness import (
+    PRESETS, ISA_CONFIGS, PREDICTOR_CLASSES,
+    parse_initial_input, seed_initial_input,
+)
 
 # ── ISA-specific preset imports ──────────────────────────────────
 # (build functions + ISA configs now come from sim.harness, imported above)
@@ -522,6 +527,10 @@ def simulate():
     if cycles is None:
         return jsonify({"error": "'cycles' must be an integer"}), 400
     cycles = max(0, min(cycles, MAX_CYCLES))
+    try:
+        initial_input = parse_initial_input(body.get("initial_input"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     # Run-to-completion mode: ignore 'cycles' and simulate until the
     # architectural state settles, capped at MAX_AUTO_CYCLES.
@@ -609,6 +618,13 @@ def simulate():
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
     dmem_backend = bus if bus is not None else cache_dmem
+    console_events = []
+    console_writes = None
+
+    def observe_console(cpu, cycle):
+        nonlocal console_writes
+        events, console_writes = capture_console_events(cpu, cycle, console_writes)
+        console_events.extend(events)
 
     try:
         if model == "superscalar":
@@ -629,13 +645,16 @@ def simulate():
             cpu = PRESETS[preset_name]["build"](program, **kwargs)
         if bus is not None:
             finish_device_cpu(cpu, model, device_bank)
+        seed_initial_input(cpu, initial_input)
         if run_to_completion:
             states = run_simulation(cpu, num_cycles=MAX_AUTO_CYCLES,
                                     include_reset=True, until_stable=True,
-                                    device_bank=device_bank)
+                                    device_bank=device_bank,
+                                    after_tick=observe_console)
         else:
             states = run_simulation(cpu, num_cycles=cycles, include_reset=True,
-                                    device_bank=device_bank)
+                                    device_bank=device_bank,
+                                    after_tick=observe_console)
     except ValueError as exc:
         # Unsupported encodings for a profile (e.g. x16 on RV32E) raise here;
         # they are client-input errors, not server faults.
@@ -650,6 +669,7 @@ def simulate():
         "reg_names": isa_cfg.register_names(),
         "program_format": isa_cfg.program_format,
         "cycles": states,
+        "console_events": console_events,
     }
     if run_to_completion:
         # Stopped early == the architectural state settled within the cap.
@@ -701,6 +721,7 @@ def _prepare_live_cpu(body):
     isa_name = PRESETS[preset_name]["isa"]
     isa_cfg = ISA_CONFIGS[isa_name]
     model = PRESETS[preset_name]["model"]
+    initial_input = parse_initial_input(body.get("initial_input"))
 
     program = body.get("program", None)
     if body.get("input_mode", "hex") == "asm" and body.get("asm_text"):
@@ -771,6 +792,7 @@ def _prepare_live_cpu(body):
         cpu = PRESETS[preset_name]["build"](program, **kwargs)
     if bus is not None:
         finish_device_cpu(cpu, model, bank)
+    seed_initial_input(cpu, initial_input)
 
     return {
         "cpu": cpu, "bank": bank, "cache": cache_dmem,
@@ -873,6 +895,7 @@ def live_start():
     entry = {
         "cpu": prep["cpu"], "bank": prep["bank"], "cache": prep["cache"],
         "cycle": 0, "commits": 0, "last_used": time.time(),
+        "console_writes": None,
         "lock": threading.Lock(),
         "meta": {
             "preset": prep["preset"], "isa": prep["isa"], "model": prep["model"],
@@ -893,6 +916,7 @@ def live_start():
         "session": session_id,
         "live": True,
         "cycles": [reset],
+        "console_events": [],
         "devices_enabled": entry["bank"] is not None,
     })
     if entry["cache"] is not None:
@@ -932,16 +956,25 @@ def live_tick():
             # One snapshot per chunk: keep the per-cycle display/input deltas
             # so the frames written before the final cycle still paint.
             bank.set_hold_deltas(stream)
+        console_events = []
+        console_writes = entry["console_writes"]
+
+        def observe_console(cpu, cycle):
+            nonlocal console_writes
+            events, console_writes = capture_console_events(cpu, cycle, console_writes)
+            console_events.extend(events)
+
         try:
             states, commits = step_simulation(
                 entry["cpu"], cycles, start_cycle=entry["cycle"],
                 commits=entry["commits"], device_bank=bank,
-                snapshot_each=not stream)
+                snapshot_each=not stream, after_tick=observe_console)
         finally:
             if bank is not None:
                 bank.set_hold_deltas(False)
         entry["cycle"] += cycles
         entry["commits"] = commits
+        entry["console_writes"] = console_writes
         entry["last_used"] = time.time()
         start = entry["cycle"] - len(states) + 1 if states else entry["cycle"]
         if states and bank is not None:
@@ -954,6 +987,7 @@ def live_tick():
         "cycles": states,
         "cycle_start": start,
         "cycle_end": entry["cycle"],
+        "console_events": console_events,
     }
     if entry["cache"] is not None:
         resp["cache_stats"] = _live_cache_stats(entry["cache"])
@@ -1068,6 +1102,10 @@ def compare():
     if num_lanes is None:
         return jsonify({"error": "'num_lanes' must be an integer"}), 400
     num_lanes = max(1, min(num_lanes, MAX_LANES))
+    try:
+        initial_input = parse_initial_input(body.get("initial_input"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     # Per-instruction-class cycle budgets for the "configurable" model. The
     # grid's editable "Custom" column runs configurable with these costs; every
@@ -1108,6 +1146,7 @@ def compare():
             cpu = PRESETS[preset_name]["build"](program, cycle_costs=cycle_costs)
         else:
             cpu = PRESETS[preset_name]["build"](program)
+        seed_initial_input(cpu, initial_input)
         return run_simulation(cpu, num_cycles=MAX_AUTO_CYCLES,
                               include_reset=True, until_stable=True)
 
@@ -1129,9 +1168,10 @@ def compare():
         reference = None
         if front_err is None:
             try:
+                ref_cpu = PRESETS[f"{isa}/single_cycle"]["build"](program)
+                seed_initial_input(ref_cpu, initial_input)
                 ref_states = run_simulation(
-                    PRESETS[f"{isa}/single_cycle"]["build"](program),
-                    num_cycles=MAX_AUTO_CYCLES, include_reset=True,
+                    ref_cpu, num_cycles=MAX_AUTO_CYCLES, include_reset=True,
                     until_stable=True)
                 if len(ref_states) < MAX_AUTO_CYCLES + 1:
                     reference = _final_arch(ref_states)

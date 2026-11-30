@@ -37,6 +37,8 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional, Tuple
 
+from sim.components.memory.dmem import INPUT_ADDR, PRINT_ADDR
+
 from .. import ast
 from ..errors import CompilerError
 
@@ -49,13 +51,9 @@ DATA_MEM_BYTES = 65536
 GLOBAL_REGION_TOP = 2032     # reserved global/array data region [0, 2032)
 STACK_TOP = 65528            # first stack frame's base (near the top of memory)
 STACK_LIMIT = 4096           # stack must not grow at/below this (collision guard)
-# print() console word: the builtin print(expr) statement compiles to a store of
-# the value at this byte address. It sits in the unused gap between the globals
-# region and STACK_LIMIT, so no frame or global ever writes it. Kept low and
-# 8-aligned so RISC-V can store it with a single SW off x0 (12-bit immediate,
-# <= 2047) and ARM with one MOVZ; the UI terminal replays the per-cycle stores
-# to this address as console output.
-PRINT_ADDR = 2040            # word 510
+# input()/print() use the reserved console words in the gap below STACK_LIMIT.
+# Both stay low and 8-aligned so RISC-V needs one 12-bit immediate and ARM one
+# MOVZ; their shared definitions live with the data-memory contract.
 
 
 class FunctionContext:
@@ -799,6 +797,14 @@ class CodeGenBase:
             self._gen_expr(expr.args[1])      # acc = value
             self.emit_store_at_slot_addr(addr_tmp)   # mem[tmp] = acc
             self.ctx.pop_temp()
+            return
+        # Builtin: input() — read the numeric value seeded at INPUT_ADDR.
+        # A user-defined function named 'input' shadows the builtin.
+        if expr.name == "input" and expr.name not in self.funcs:
+            if len(expr.args) != 0:
+                raise CompilerError("input() takes no arguments", expr.line)
+            self.emit_load_const(INPUT_ADDR)
+            self.emit_load_at_acc()
             return
         # Builtin: print(expr) — evaluate into the accumulator and store it at
         # PRINT_ADDR (the UI terminal replays those stores as console output).

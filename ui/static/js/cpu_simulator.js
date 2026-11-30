@@ -65,6 +65,12 @@ let memLastWriteByte = null;   // byte address of the most recent write (for the
 let fullMemOpen = false;       // full-memory modal visible
 let fullMemTab = 'dmem';       // 'dmem' or 'imem' inside the modal
 
+// Core-C console events arrive with each finite or live simulation response.
+let consoleEvents = [];
+let consoleOpen = false;
+let consoleZ = 340;
+let consoleDrag = null;
+
 // Detail panel state
 let detailPanelOpen = false;
 let detailCompId = null;
@@ -88,6 +94,11 @@ const autoCyclesChk = document.getElementById('auto-cycles');
 const liveControls   = document.getElementById('live-controls');
 const liveSpeedSel   = document.getElementById('live-speed');
 const liveSnapshotSel = document.getElementById('live-snapshot');
+const initialInputIn = document.getElementById('initial-input');
+const btnConsole = document.getElementById('btn-console');
+const consoleWindow = document.getElementById('console-window');
+const consoleOutput = document.getElementById('console-output');
+const consoleStatus = document.getElementById('console-status');
 
 // "auto" cycles: run to completion server-side; the number input becomes a
 // read-only report of how many cycles the last run actually took.
@@ -340,6 +351,26 @@ if (compareOverlay) compareOverlay.addEventListener('click', (e) => {
     if (e.target === compareOverlay) compareOverlay.classList.remove('active');
 });
 
+function readInitialInput() {
+    const raw = initialInputIn.value.trim();
+    initialInputIn.setCustomValidity('');
+    if (!raw) return null;
+    const valid = /^[+-]?(?:0[xX][0-9a-fA-F]+|[0-9]+)$/.test(raw);
+    const negative = raw.startsWith('-');
+    const digits = raw.replace(/^[+-]/, '');
+    const value = valid
+        ? (parseInt(digits, /^0[xX]/.test(digits) ? 16 : 10) * (negative ? -1 : 1))
+        : NaN;
+    if (!Number.isSafeInteger(value) || value < -0x80000000 || value > 0xFFFFFFFF) {
+        initialInputIn.setCustomValidity('Enter a signed decimal or 0x hexadecimal 32-bit integer.');
+        initialInputIn.reportValidity();
+        return undefined;
+    }
+    return value | 0;
+}
+
+initialInputIn.addEventListener('input', () => initialInputIn.setCustomValidity(''));
+
 async function runComparison() {
     // Core-C compares across all ISAs; asm/hex only across models of the
     // current ISA (assembly is inherently ISA-specific).
@@ -357,7 +388,13 @@ async function runComparison() {
         alert('Nothing to compare — the editor is empty.');
         return;
     }
+    const initialInput = readInitialInput();
+    if (initialInput === undefined) {
+        alert('C input must be a signed decimal or 0x hexadecimal 32-bit integer.');
+        return;
+    }
     body.num_lanes = numLanes;
+    body.initial_input = initialInput;
 
     compareContent.innerHTML =
         '<div class="compare-note">Running every target to completion…</div>';
@@ -1234,6 +1271,7 @@ function displayCycle(idx) {
     updateMemoryView(state);
     if (fullMemOpen) renderFullMem(state);
     updateCacheView(state);
+    renderConsole();
     if (window.DevicesUI && DevicesUI.render) DevicesUI.render(state, currentCycle);
 
     if (currentModel === 'pipeline') {
@@ -2709,6 +2747,124 @@ function escapeHtml(s) {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+// ── Core-C console ───────────────────────────────────────────────
+function resetConsole(events) {
+    consoleEvents = Array.isArray(events) ? events.slice() : [];
+    renderConsole();
+}
+
+function appendConsoleEvents(events) {
+    if (!Array.isArray(events) || !events.length) return;
+    consoleEvents.push(...events);
+    renderConsole();
+}
+
+function renderConsole() {
+    if (!consoleOutput || !consoleStatus) return;
+    if (!consoleOpen) {
+        consoleStatus.textContent = `${consoleEvents.length} line${consoleEvents.length === 1 ? '' : 's'}`;
+        return;
+    }
+    const state = cycleData[currentCycle];
+    const absCycle = state && typeof state._cycle === 'number' ? state._cycle : currentCycle;
+    let lo = 0;
+    let hi = consoleEvents.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (consoleEvents[mid].cycle <= absCycle) lo = mid + 1;
+        else hi = mid;
+    }
+    const shown = consoleEvents.slice(0, lo);
+    const pending = consoleEvents.length - lo;
+    let html = '';
+    shown.forEach((e, i) => {
+        const latest = i === shown.length - 1;
+        html += `<div class="console__line${latest ? ' console__line--latest' : ''}">` +
+            `<span class="console__cycle">cyc ${e.cycle}</span>` +
+            `<span class="console__val">${escapeHtml(String(e.value))}</span></div>`;
+    });
+    if (!consoleEvents.length) {
+        html = '<div class="console__empty">no output — call print(expr) in Core-C</div>';
+    } else if (!shown.length) {
+        html = `<div class="console__pending">first print at cycle ${consoleEvents[0].cycle} — scrub forward</div>` + html;
+    }
+    if (pending) {
+        html += `<div class="console__pending">… ${pending} more later in the run</div>`;
+    }
+    consoleOutput.innerHTML = html;
+    consoleStatus.textContent = pending
+        ? `${shown.length} / ${consoleEvents.length} lines`
+        : `${shown.length} line${shown.length === 1 ? '' : 's'}`;
+    if (consoleOutput.parentElement && currentCycle >= cycleData.length - 1) {
+        consoleOutput.parentElement.scrollTop = consoleOutput.parentElement.scrollHeight;
+    }
+}
+
+function bringConsoleFront() {
+    if (!consoleWindow) return;
+    consoleWindow.style.zIndex = String(++consoleZ);
+}
+
+function clampConsoleWindow() {
+    if (!consoleWindow) return;
+    const r = consoleWindow.getBoundingClientRect();
+    const maxX = Math.max(4, window.innerWidth - r.width - 6);
+    const maxY = Math.max(4, window.innerHeight - r.height - 6);
+    consoleWindow.style.left = Math.min(maxX, Math.max(4, r.left)) + 'px';
+    consoleWindow.style.top = Math.min(maxY, Math.max(4, r.top)) + 'px';
+    consoleWindow.style.right = 'auto';
+    consoleWindow.style.bottom = 'auto';
+}
+
+function setConsoleOpen(open) {
+    if (!consoleWindow || !btnConsole) return;
+    consoleOpen = open;
+    consoleWindow.classList.toggle('open', open);
+    btnConsole.classList.toggle('is-active', open);
+    btnConsole.setAttribute('aria-expanded', String(open));
+    if (open) {
+        bringConsoleFront();
+        clampConsoleWindow();
+        renderConsole();
+    }
+}
+
+if (btnConsole && consoleWindow) {
+    btnConsole.addEventListener('click', () => setConsoleOpen(!consoleOpen));
+    document.getElementById('btn-console-close').addEventListener('click', () => setConsoleOpen(false));
+    document.getElementById('btn-console-clear').addEventListener('click', () => resetConsole([]));
+    consoleWindow.addEventListener('pointerdown', bringConsoleFront);
+    const consoleHeader = consoleWindow.querySelector('[data-console-drag]');
+    consoleHeader.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.target.closest('button, input, label')) return;
+        const r = consoleWindow.getBoundingClientRect();
+        consoleWindow.style.left = r.left + 'px';
+        consoleWindow.style.top = r.top + 'px';
+        consoleWindow.style.right = 'auto';
+        consoleWindow.style.bottom = 'auto';
+        consoleDrag = {dx: e.clientX - r.left, dy: e.clientY - r.top};
+        document.body.classList.add('console-dragging');
+        e.preventDefault();
+    });
+    document.addEventListener('pointermove', (e) => {
+        if (!consoleDrag) return;
+        const r = consoleWindow.getBoundingClientRect();
+        const maxX = Math.max(4, window.innerWidth - r.width - 4);
+        const maxY = Math.max(4, window.innerHeight - r.height - 4);
+        consoleWindow.style.left = Math.min(maxX, Math.max(4, e.clientX - consoleDrag.dx)) + 'px';
+        consoleWindow.style.top = Math.min(maxY, Math.max(4, e.clientY - consoleDrag.dy)) + 'px';
+    });
+    document.addEventListener('pointerup', () => {
+        if (!consoleDrag) return;
+        consoleDrag = null;
+        document.body.classList.remove('console-dragging');
+    });
+    document.addEventListener('pointercancel', () => {
+        consoleDrag = null;
+        document.body.classList.remove('console-dragging');
+    });
+}
+
 function showProgramListing() {
     if (!listingVisible && instructionListing.length) {
         progInput.style.display = 'none';
@@ -2787,8 +2943,13 @@ async function runSimulation() {
     const preset = getPresetName();
     const autoCycles = !!(autoCyclesChk && autoCyclesChk.checked);
     const cycles = Math.max(1, Math.min(parseInt(numCyclesIn.value) || 20, 2000));
+    const initialInput = readInitialInput();
+    if (initialInput === undefined) {
+        alert('C input must be a signed decimal or 0x hexadecimal 32-bit integer.');
+        return;
+    }
 
-    const body = { preset, cycles, num_lanes: numLanes };
+    const body = { preset, cycles, num_lanes: numLanes, initial_input: initialInput };
     if (autoCycles) body.run_to_completion = true;
     if (currentModel === 'configurable') body.cycle_costs = cfgCosts();
     const cacheCfg = cacheRequestConfig();
@@ -2840,6 +3001,7 @@ async function runFiniteSimulation(body) {
         if (data.reg_names) currentRegNames = data.reg_names;
 
         cycleData = data.cycles;
+        resetConsole(data.console_events || []);
         lastRunRequest = body;
         lastRunKind = 'finite';
         if (window.DevicesUI && DevicesUI.onRun) DevicesUI.onRun(data);
@@ -2946,6 +3108,7 @@ async function startLiveRun(body) {
         if (data.error) { alert(data.error); return; }
         if (data.reg_names) currentRegNames = data.reg_names;
         cycleData = data.cycles || [];
+        resetConsole(data.console_events || []);
         if (window.DevicesUI && DevicesUI.onRun) DevicesUI.onRun(data);
         if (data.cache_stats) updateCacheReadout(data.cache_stats);
         currentCycle = 0;
@@ -2994,6 +3157,7 @@ async function liveTick() {
         if (liveSession !== sid) return false;   // stopped while this tick was queued
         if (data.error) { stopLiveSession(); return false; }
         if (data.cache_stats) updateCacheReadout(data.cache_stats);
+        appendConsoleEvents(data.console_events || []);
         appendLiveStates(data.cycles || []);
     } catch (e) {
         console.warn('Live tick failed:', e);
@@ -3199,6 +3363,7 @@ function snapshotRunSettings() {
         cycles: numCyclesIn ? numCyclesIn.value : null,
         budget: cycleBudgetSel ? cycleBudgetSel.value : null,
         auto: !!(autoCyclesChk && autoCyclesChk.checked),
+        initialInput: initialInputIn ? initialInputIn.value : '0',
         cfg: cfgCosts(),
         cache: cacheEnableChk ? {
             enabled: cacheEnableChk.checked,
@@ -3217,6 +3382,9 @@ async function restoreRunSettings(settings) {
         }
     }
     if (numCyclesIn && settings.cycles != null) numCyclesIn.value = String(settings.cycles);
+    if (initialInputIn && settings.initialInput != null) {
+        initialInputIn.value = String(settings.initialInput);
+    }
     if (numCyclesIn) {
         numCyclesIn.disabled = !!(autoCyclesChk && autoCyclesChk.checked)
             || !!(cycleBudgetSel && cycleBudgetSel.value === 'live');
@@ -3378,6 +3546,10 @@ async function init() {
         progInput.value = window.__labHandoffAsm;
         switchInputMode('asm');
         delete window.__labHandoffAsm;
+    }
+    if (window.__labHandoffInput != null && initialInputIn) {
+        initialInputIn.value = String(window.__labHandoffInput);
+        delete window.__labHandoffInput;
     }
     updatePanelVisibility();
     // Populate predictors BEFORE the first topology load: loadTopology() builds

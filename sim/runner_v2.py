@@ -21,6 +21,7 @@ state, which is exactly what this detects.
 """
 from __future__ import annotations
 from sim.component.wire import CPU
+from sim.components.memory.dmem import PRINT_ADDR
 
 # Consecutive architecturally-quiet cycles => the program has completed. Sized
 # to exceed the longest quiet stretch a live multicycle software-multiply loop
@@ -83,9 +84,56 @@ def _fetch_window(cpu):
     return pc, pc + 4
 
 
+def capture_console_events(cpu: CPU, cycle: int, previous_writes=None):
+    """Return print stores committed by the last tick and their signatures.
+
+    Ports are inspected directly so callers can keep stream mode fast. The
+    instruction identity distinguishes consecutive equal stores from one store
+    held across stall cycles.
+    """
+    dmem = cpu.components.get("dmem")
+    if dmem is None:
+        return [], previous_writes
+    rob = cpu.components.get("rob")
+    fetch = cpu.components.get("fetch")
+    if rob is not None and "commit_tag" in rob.ports_spec:
+        origin = ("rob", int(rob["commit_tag"]))
+    elif fetch is not None and "pc_out" in fetch.ports_spec:
+        origin = ("fetch", int(fetch["pc_out"]))
+    else:
+        origin = None
+    if "wen" in dmem.ports_spec:
+        addr = int(dmem["waddr"] if dmem["waddr_valid"] else dmem["addr"])
+        writes = ((addr, int(dmem["wdata"]), origin) if dmem["wen"] else None,)
+    else:
+        writes = tuple(
+            (int(dmem[f"addr_{i}"]), int(dmem[f"wdata_{i}"]), origin)
+            if dmem[f"mem_write_{i}"] else None
+            for i in range(dmem.num_lanes))
+    if previous_writes is None:
+        previous_writes = (None,) * len(writes)
+
+    backend = dmem
+    while hasattr(backend, "_backend"):
+        backend = backend._backend
+    if getattr(backend, "timing_enabled", False) and getattr(backend, "_busy", 0) > 0:
+        return [], previous_writes
+
+    events = []
+    print_word = (PRINT_ADDR >> 2) % len(dmem._mem)
+    for write, previous in zip(writes, previous_writes):
+        if write is None or write == previous:
+            continue
+        addr, value, _ = write
+        if (addr >> 2) % len(dmem._mem) == print_word:
+            signed = value - 0x1_0000_0000 if value & 0x8000_0000 else value
+            events.append({"cycle": cycle, "value": signed})
+    return events, writes
+
+
 def step_simulation(cpu: CPU, num_cycles: int, start_cycle: int = 0,
                     commits: int = 0, device_bank=None,
-                    snapshot_each: bool = True):
+                    snapshot_each: bool = True, after_tick=None):
     """Advance a live CPU by ``num_cycles``, returning ``(states, commits)``.
 
     Unlike :func:`run_simulation` this keeps no history: each state's ``_cycle``
@@ -95,7 +143,8 @@ def step_simulation(cpu: CPU, num_cycles: int, start_cycle: int = 0,
     snapshot is several times a tick (the dense memory window dominates), so a
     stream client that does not scrub cycle-by-cycle history runs much faster.
     Device deltas are kept by the caller holding them across the chunk (see
-    :meth:`DeviceBank.set_hold_deltas`).
+    :meth:`DeviceBank.set_hold_deltas`). ``after_tick(cpu, absolute_cycle)``
+    observes every clock edge even when snapshots are sparse.
     """
     states = []
     for i in range(num_cycles):
@@ -104,6 +153,8 @@ def step_simulation(cpu: CPU, num_cycles: int, start_cycle: int = 0,
             pc, pc_end = _fetch_window(cpu)
             device_bank.apply_due(cycle, commits, pc, pc_end)
         cpu.tick()
+        if after_tick is not None:
+            after_tick(cpu, cycle + 1)
         if snapshot_each or i == num_cycles - 1:
             state = cpu.get_cycle_state()
             state["_cycle"] = cycle + 1
@@ -118,7 +169,7 @@ def step_simulation(cpu: CPU, num_cycles: int, start_cycle: int = 0,
 def run_simulation(cpu: CPU, num_cycles: int = 50, include_reset: bool = False,
                    until_stable: bool = False,
                    stable_window: int = STABLE_WINDOW,
-                   device_bank=None) -> list[dict]:
+                   device_bank=None, after_tick=None) -> list[dict]:
     states = []
     commits = 0
     if include_reset:
@@ -135,6 +186,8 @@ def run_simulation(cpu: CPU, num_cycles: int = 50, include_reset: bool = False,
             pc, pc_end = _fetch_window(cpu)
             device_bank.apply_due(cycle, commits, pc, pc_end)
         cpu.tick()
+        if after_tick is not None:
+            after_tick(cpu, cycle + 1)
         state = cpu.get_cycle_state()
         state["_cycle"] = len(states)
         states.append(state)

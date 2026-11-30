@@ -43,6 +43,7 @@
     const bpSel        = $('bp-select');
     const lanesCtl     = $('lanes-ctl');
     const lanesSel     = $('lanes-select');
+    const initialInputIn = $('initial-input');
     const btnRun       = $('btn-run');
     const runStatus    = $('run-status');
     const btnOpenSim   = $('btn-open-sim');
@@ -81,7 +82,6 @@
                            ooo: 'Out-of-Order (Tomasulo) Datapath',
                            superscalar: 'Superscalar Datapath' };
     const COST_CLASSES = ['alu', 'load', 'store', 'branch'];
-    const PRINT_WORD = 510;   // byte 2040 >> 2 — the compiler's console word
     const ISA_LABELS = {
         riscv: 'RISC-V (RV32I)', rv32e: 'RISC-V (RV32E)',
         rv32im: 'RISC-V (RV32IM)', rv32em: 'RISC-V (RV32EM)',
@@ -624,10 +624,32 @@ int main() {
         return compile();
     }
 
+    function readInitialInput() {
+        const raw = initialInputIn.value.trim();
+        initialInputIn.setCustomValidity('');
+        if (!raw) return null;
+        const valid = /^[+-]?(?:0[xX][0-9a-fA-F]+|[0-9]+)$/.test(raw);
+        const negative = raw.startsWith('-');
+        const digits = raw.replace(/^[+-]/, '');
+        const value = valid
+            ? (parseInt(digits, /^0[xX]/.test(digits) ? 16 : 10) * (negative ? -1 : 1))
+            : NaN;
+        if (!Number.isSafeInteger(value) || value < -0x80000000 || value > 0xFFFFFFFF) {
+            initialInputIn.setCustomValidity('Enter a signed decimal or 0x hexadecimal 32-bit integer.');
+            initialInputIn.reportValidity();
+            return undefined;
+        }
+        return value | 0;
+    }
+
+    initialInputIn.addEventListener('input', () => initialInputIn.setCustomValidity(''));
+
     async function run() {
         btnRun.disabled = true;
         setRunStatus('');
         try {
+            const initialInput = readInitialInput();
+            if (initialInput === undefined) { setRunStatus('invalid C input', 'err'); return; }
             if (!await ensureCompiled()) { setRunStatus('fix the compile first', 'err'); return; }
             setRunStatus('running…');
             const body = {
@@ -638,6 +660,7 @@ int main() {
                 prediction_stage: 'id',
                 num_lanes: parseInt(lanesSel.value, 10) || 2,
                 run_to_completion: true,
+                initial_input: initialInput,
             };
             const res = await fetch(`${API}/simulate`, {
                 method: 'POST',
@@ -651,6 +674,7 @@ int main() {
                 regNames: data.reg_names || [],
                 model: data.model,
                 completed: data.completed !== false,
+                console_events: data.console_events || [],
             };
             computePrintEvents();
             computeExecTrace();
@@ -1035,22 +1059,8 @@ int main() {
     //  Console: replay print() stores up to the scrubbed cycle
     // ═════════════════════════════════════════════════════════════
     function computePrintEvents() {
-        printEvents = [];
-        if (!sim) return;
-        // A print is a dmem write to the console word. Consecutive identical
-        // write signals are one store observed across held cycles, not two.
-        let prevSig = null;
-        sim.states.forEach((st, i) => {
-            const d = dmemState(st);
-            if (!d) { prevSig = null; return; }
-            const sig = d.wen ? `${d.write_addr}|${d.wdata}` : null;
-            const size = d.size || d.memory.length;
-            if (d.wen && ((d.write_addr >>> 2) % size) === PRINT_WORD &&
-                    sig !== prevSig) {
-                printEvents.push({ cycle: i, value: toSigned(d.wdata) });
-            }
-            prevSig = sig;
-        });
+        printEvents = sim && Array.isArray(sim.console_events)
+            ? sim.console_events.slice() : [];
     }
 
     // ═════════════════════════════════════════════════════════════
@@ -1262,11 +1272,16 @@ int main() {
         raceBody.innerHTML = '<div class="race-loading">racing across every machine</div>';
         btnRace.disabled = true;
         try {
+            const initialInput = readInitialInput();
+            if (initialInput === undefined) {
+                raceBody.innerHTML = '<div class="stage-error">invalid C input</div>';
+                return;
+            }
             const res = await fetch(`${API}/compare`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ source, num_lanes: parseInt(lanesSel.value, 10) || 2,
-                                       cycle_costs: readCosts() }),
+                                       cycle_costs: readCosts(), initial_input: initialInput }),
             });
             const data = await res.json();
             if (data.error) {
@@ -1457,6 +1472,7 @@ int main() {
             bp: bpSel.value || '',
             lanes: parseInt(lanesSel.value, 10) || 2,
             asm: (compiled && !stale && compiled.isa === isaSel.value) ? compiled.asm : null,
+            input: initialInputIn.value.trim() || '0',
         };
         try { localStorage.setItem('rtl_lab_handoff', JSON.stringify(payload)); }
         catch (_) { /* storage full/blocked — still navigate */ }

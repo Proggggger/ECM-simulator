@@ -189,7 +189,7 @@ int main() {
 
 
 # ============================================================================
-# 2. INLINE MULTIPLY  (emit_soft_mul: repeated addition + sign fix-up)
+# 2. INLINE MULTIPLY  (emit_soft_mul: bounded 32-step shift-add)
 # ============================================================================
 class TestInlineMultiply:
     @pytest.mark.parametrize("a,b", [
@@ -202,8 +202,8 @@ class TestInlineMultiply:
         assert prints(src) == [a * b]
 
     def test_multiply_is_commutative_in_the_generated_code(self):
-        """The lowering is asymmetric (it loops |multiplier| times), so
-        a*b and b*a take different paths and must still agree."""
+        """Operand placement is asymmetric, so a*b and b*a take different
+        bit-test paths and must still agree."""
         src = ("int main() { int a = -9; int b = 4; "
                "print(a * b); print(b * a); return 0; }")
         got = prints(src)
@@ -215,20 +215,25 @@ class TestInlineMultiply:
         assert prints(src) == [1, 4, 9, 16, 25]
 
     def test_multiply_wraps_at_32_bits(self):
-        """Wraparound, with a SMALL multiplier.
-
-        The lowering loops |multiplier| times, so 100000*100000 would need
-        ~100k iterations — far past any sane cycle cap (it silently returns
-        the un-multiplied operand instead, which is cycle exhaustion, not a
-        codegen bug). Put the magnitude in the multiplicand instead: the
-        product still overflows 32 bits but costs only a handful of loops.
-        """
+        """The shift-add routine keeps only the low 32 bits of the product."""
         # 2^30 * 4 == 2^32 -> 0 in 32-bit arithmetic.
         assert eax("int main(){ int a = 1073741824; int b = 4; "
                    "return a * b; }") == 0
         # 2000000000 * 3 == 6e9; 6e9 mod 2^32 == 1705032704.
         assert eax("int main(){ int a = 2000000000; int b = 3; "
                    "return a * b; }") == 1705032704
+
+    def test_large_multiplier_is_bounded_to_32_steps(self):
+        """A 100,000-step repeated-add loop would exceed the cycle cap."""
+        assert eax("int main(){ int a = 100000; int b = 100000; "
+                   "return a * b; }") == 1410065408
+
+    @pytest.mark.parametrize("model", X86_MODELS)
+    def test_large_and_sign_bit_multipliers_on_every_model(self, model):
+        src = ("int main() { int a = 100000; int b = 100000; "
+               "print(a * b); a = -2147483648; b = -1; "
+               "print(a * b); return 0; }")
+        assert prints(src, model) == [1410065408, -2147483648]
 
 
 # ============================================================================

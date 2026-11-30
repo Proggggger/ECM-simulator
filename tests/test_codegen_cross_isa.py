@@ -24,9 +24,9 @@ SCOPE / LIMITATIONS (documented in CLAUDE.md, respected here)
     itself so this exclusion cannot silently become obsolete.
   * x86 superscalar reuses the RISC-V decoder on a byte stream and is
     illustrative only -- excluded, and pinned as such in test_codegen_x86.py.
-  * x86 lowers ``*`` and ``/`` to iterative loops, so the operand MAGNITUDE
-    drives cycle count. Programs here keep multipliers/divisors small; a
-    large-magnitude case is cycle exhaustion, not a codegen bug.
+  * x86 lowers ``/`` and ``%`` to iterative loops, so the divisor MAGNITUDE
+    drives cycle count. Multiplication uses bounded 32-step shift-add loops;
+    large-magnitude multiply cases are covered below.
 
 Run from repo root:  python3 -m pytest tests/test_codegen_cross_isa.py -q
 """
@@ -90,7 +90,7 @@ def prints(src, isa, model="single_cycle", cap=CYCLE_CAP):
 # Each entry is (name, source, expected_prints). The expected list is the
 # hand-computed answer -- so this is both a differential test (all three
 # ISAs must agree) AND an oracle test (they must agree on the RIGHT value).
-# Keep multipliers/divisors small: x86 lowers them to loops.
+# Keep divisors small: x86 lowers division to a repeated-subtraction loop.
 # ─────────────────────────────────────────────────────────────────────────
 PROGRAMS = [
     (
@@ -105,6 +105,25 @@ PROGRAMS = [
         }
         """,
         [14, 20, 11, 13],
+    ),
+    (
+        "shift_add_multiplication",
+        """
+        int main() {
+            int a;
+            int b;
+            a = 100000; b = 100000; print(a * b);
+            a = -100000; b = 100000; print(a * b);
+            a = 100000; b = -100000; print(a * b);
+            a = -100000; b = -100000; print(a * b);
+            a = -2147483648; b = -1; print(a * b);
+            a = 2147483647; b = 2; print(a * b);
+            a = 65536; b = 65536; print(a * b);
+            return 0;
+        }
+        """,
+        [1410065408, -1410065408, -1410065408, 1410065408,
+         -2147483648, -2, 0],
     ),
     (
         "division_and_modulo_all_sign_quadrants",
@@ -378,6 +397,15 @@ class TestCrossModelAgreement:
     @pytest.mark.parametrize("model", PARITY_MODELS)
     def test_program_agrees_on_every_parity_model(self, isa, model):
         assert prints(self.SRC, isa, model) == self.EXPECTED
+
+    @pytest.mark.parametrize("isa", ISAS)
+    @pytest.mark.parametrize("model", PARITY_MODELS)
+    def test_large_shift_add_multiplier_agrees_on_every_parity_model(
+            self, isa, model):
+        src = ("int main() { int a = 100000; int b = 100000; "
+               "print(a * b); a = -2147483648; b = -1; "
+               "print(a * b); return 0; }")
+        assert prints(src, isa, model) == [1410065408, -2147483648]
 
     @pytest.mark.parametrize("isa", ISAS)
     def test_recursion_where_supported(self, isa):

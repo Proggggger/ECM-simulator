@@ -10,8 +10,8 @@ no modelled CALL/RET stack**.
 Consequences (documented v1 limits):
   * x86 programs must be **single-function and non-recursive** (base.py raises a
     CompilerError otherwise). ``main`` takes no parameters.
-  * ``*`` / ``/`` / ``%`` are emitted as **inline** repeated-add / repeated-sub
-    loops (no runtime helper, since there is no CALL).
+  * ``*`` is emitted as an inline bounded 32-step shift-add loop; ``/`` / ``%``
+    use repeated-subtraction loops (no runtime helper, since there is no CALL).
   * ALU immediates are imm8 [-128,127]; larger constants are materialized into a
     scratch register with ``MOV r32, imm32`` then combined reg-reg.
   * Frame slots are addressed ``[EBP + disp8]`` (disp8 is signed, so ≤ 31 slots).
@@ -314,42 +314,59 @@ class X86CodeGen(CodeGenBase):
 
     # ── inline multiply / divide (no CALL) ──────────────────────────────
     def emit_soft_mul(self, left_slot: int) -> None:
-        """acc = slot * acc via inline repeated addition (low 32 bits).
+        """acc = slot * acc via inline 32-step shift-add (low 32 bits).
 
-        Multiplies by |acc| copies of the multiplicand, negating the result if
-        the multiplier was negative. Uses EBX (product), ESI (multiplicand),
-        EDI (counter/sign) so EAX/ECX/EDX stay free for the loop control.
+        A doubling bitmask replaces the missing shift instruction. Processing
+        the multiplier's low 32 bits directly preserves two's-complement wrap.
         """
         loop = self.new_label("mul_loop")
-        done = self.new_label("mul_done")
-        pos = self.new_label("mul_pos")
+        skip = self.new_label("mul_skip")
+        zero = self.new_label("mul_zero")
+        neg_one = self.new_label("mul_neg_one")
+        one = self.new_label("mul_one")
         ret = self.new_label("mul_ret")
-        self.emit(f"MOV ESI, {self._mem(left_slot)}")   # multiplicand
-        self.emit(f"MOV EDI, {ACC}")                    # multiplier
-        self.emit("MOV EBX, 0")                         # product
-        self.emit("MOV ECX, 0")                         # negate flag
-        # if multiplier < 0: multiplier = -multiplier; flag = 1
+        done = self.new_label("mul_done")
+        keep_going = self.new_label("mul_keep_going")
+        self.emit(f"MOV ESI, {self._mem(left_slot)}")
+        self.emit(f"MOV EDI, {ACC}")
+        self.emit("CMP EDI, -1")
+        self.emit(f"JE {neg_one}")
         self.emit("CMP EDI, 0")
-        self.emit(f"JGE {loop}")
-        self.emit("MOV EDX, 0")
-        self.emit("SUB EDX, EDI")
-        self.emit("MOV EDI, EDX")
+        self.emit(f"JE {zero}")
+        self.emit("CMP EDI, 1")
+        self.emit(f"JE {one}")
+        self.emit("MOV EBX, 0")
         self.emit("MOV ECX, 1")
         self.emit(f"{loop}:")
+        self.emit("MOV EDX, EDI")
+        self.emit("AND EDX, ECX")
+        self.emit(f"JE {skip}")
+        self.emit("ADD EBX, ESI")
+        self.emit(f"{skip}:")
+        self.emit("ADD ESI, ESI")
+        self.emit("ADD ECX, ECX")
+        self.emit(f"JZ {done}")
+        # Positive multipliers stop once no higher set bits remain.
         self.emit("CMP EDI, 0")
-        self.emit(f"JE {done}")
-        self.emit("ADD EBX, ESI")                       # product += multiplicand
-        self.emit("SUB EDI, 1")                         # counter--
+        self.emit(f"JL {keep_going}")
+        self.emit("CMP ECX, EDI")
+        self.emit(f"JG {done}")
+        self.emit(f"{keep_going}:")
         self.emit(f"JMP {loop}")
         self.emit(f"{done}:")
         self.emit(f"MOV {ACC}, EBX")
-        self.emit("CMP ECX, 0")
-        self.emit(f"JE {ret}")
+        self.emit(f"JMP {ret}")
+        self.emit(f"{zero}:")
+        self.emit(f"MOV {ACC}, 0")
+        self.emit(f"JMP {ret}")
+        self.emit(f"{neg_one}:")
         self.emit("MOV EDX, 0")
-        self.emit(f"SUB EDX, {ACC}")
+        self.emit("SUB EDX, ESI")
         self.emit(f"MOV {ACC}, EDX")
+        self.emit(f"JMP {ret}")
+        self.emit(f"{one}:")
+        self.emit(f"MOV {ACC}, ESI")
         self.emit(f"{ret}:")
-        self.emit(f"{pos}:")
 
     def emit_soft_div(self, left_slot: int, want_rem: bool) -> None:
         """acc = slot / acc  or  slot % acc  via inline repeated subtraction.

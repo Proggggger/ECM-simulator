@@ -25,12 +25,12 @@
     let lastResult   = null;          // last successful /compile response
     let activeStage  = 'source';      // which stage tab is shown
     let initialized  = false;
-    // Two-buffer model: the single shared textarea shows the C source in
-    // Source (C) mode and the compiled assembly in Assembly mode. Without
-    // this split, Run after Compile & Run used to feed C SOURCE to the
-    // assembler ("Unknown ARM mnemonic 'INT'" from `int main()`).
+    // Three-buffer model: the shared textarea shows C source in Source (C)
+    // mode and assembly/hex otherwise. Without separate C and assembly buffers,
+    // leaving C mode would overwrite one with the other (or leave it blank).
     let lastCSource     = null;       // C buffer (restored on entering C mode)
-    let lastCompiledAsm = null;       // asm buffer (shown when leaving C mode)
+    let lastCompiledAsm = null;       // compiled asm (sourceIdentity + snapshots)
+    let lastAssemblyBuffer = null;    // asm/hex editor contents before entering C
 
     const DEMO_C =
 `// Core-C demo — compiled to project mnemonics
@@ -233,14 +233,14 @@ int main() {
             if (stagesPanel) stagesPanel.style.display = 'block';
             selectStage('asm');
 
-            // Reuse the whole visualize path: record both buffers, flip to
-            // Assembly mode (onLeaveMode swaps the compiled asm into the
-            // editor — NEVER '#'-strip ARM asm), then (re)load topology + run.
+            // Reuse the whole visualize path: record the C and assembly
+            // buffers, flip to Assembly mode, then (re)load topology + run.
             // The C source stays in lastCSource and is restored by
             // onEnterMode when the user returns to Source (C).
             if (window.CpuSim) {
                 lastCSource = source;
                 lastCompiledAsm = data.asm || '';
+                lastAssemblyBuffer = lastCompiledAsm;
                 // Compiled Core-C is verbose: the naive stack-machine codegen
                 // needs far more cycles than hand asm (measured worst case
                 // ~1050 on riscv/pipeline; API cap is 2000). Bump the cycle
@@ -271,20 +271,24 @@ int main() {
     function onEnterMode() {
         const p = prog();
         if (p) {
-            if (lastCSource != null) p.value = lastCSource;
-            else if (!p.value.trim()) p.value = DEMO_C;
+            if (lastCSource != null) {
+                p.value = lastCSource;
+            } else {
+                if (p.value.trim()) lastAssemblyBuffer = p.value;
+                p.value = DEMO_C;
+            }
         }
         renderCExampleOptions();   // re-mark samples for the (possibly new) ISA
     }
 
     // Called by cpu_simulator.js when the user switches OUT of 'c' mode: save
-    // the C buffer and show the last compiled assembly (empty until the first
-    // compile — the assembler rejects C source, so never leave C in place).
+    // the C buffer and restore the asm/hex buffer that was there beforehand.
     function onLeaveMode() {
         const p = prog();
         if (!p) return;
         lastCSource = p.value;
-        p.value = lastCompiledAsm || '';
+        p.value = lastAssemblyBuffer != null
+            ? lastAssemblyBuffer : (lastCompiledAsm || '');
     }
 
     // Load a Core-C sample from outside the tab (the simulator's Load Example
@@ -320,6 +324,7 @@ int main() {
         return {
             cSource: lastCSource,
             compiledAsm: lastCompiledAsm,
+            assemblyBuffer: lastAssemblyBuffer,
             activeStage,
         };
     }
@@ -328,6 +333,8 @@ int main() {
         if (!state || typeof state !== 'object') return;
         lastCSource = typeof state.cSource === 'string' ? state.cSource : null;
         lastCompiledAsm = typeof state.compiledAsm === 'string' ? state.compiledAsm : null;
+        lastAssemblyBuffer = typeof state.assemblyBuffer === 'string'
+            ? state.assemblyBuffer : null;
         if (['source', 'tokens', 'ast', 'asm'].includes(state.activeStage)) {
             activeStage = state.activeStage;
         }

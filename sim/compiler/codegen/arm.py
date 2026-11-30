@@ -18,9 +18,9 @@ Register / calling convention:
                  negation (``SUB Xd,XZR,Xn``).
 
 Frame slots are 8 bytes wide (LDR/STR scaled offset must be a multiple of 8).
-There is no hardware multiply/divide and no shift instruction, so ``*`` is
-repeated addition, ``/`` and ``%`` are repeated subtraction (both sign-correct),
-and array index scaling uses ADD-doubling.
+There is no hardware multiply/divide and no shift instruction, so ``*`` uses
+a bounded 32-step shift-add routine, ``/`` and ``%`` use repeated subtraction
+(both sign-correct), and array index scaling uses ADD-doubling.
 """
 from __future__ import annotations
 
@@ -273,33 +273,49 @@ class ARMCodeGen(CodeGenBase):
 
     # ── runtime routines (leaf; no frame, only X0..X6) ──────────────────
     def _emit_mul_routine(self) -> None:
-        """__mul: X0 = X0 * X1 (low 32 bits) via repeated addition.
+        """__mul: X0 = X0 * X1 (low 32 bits) via 32-step shift-add.
 
-        Adds |X1| copies of X0, then negates if X1 was negative. No shifts.
+        A doubling bitmask replaces the missing shift instruction. Processing
+        the multiplier's low 32 bits directly preserves two's-complement wrap.
         """
-        self.comment("runtime: multiply via repeated addition")
+        self.comment("runtime: 32-bit multiply (shift-add)")
         self.emit("__mul:")
-        # X2 = product = 0 ; X3 = multiplicand = X0 ; X4 = |multiplier|
+        self.emit(f"ADD X6, X1, #1")
+        self.emit("CBNZ X6, __mul_not_neg_one")
+        self.emit(f"SUB X0, {ZR}, X0")
+        self.emit("RET")
+        self.emit("__mul_not_neg_one:")
+        self.emit(f"CMP X1, {ZR}")
+        self.emit("B.EQ __mul_zero")
+        self.emit("MOVZ X5, #1")
+        self.emit("CMP X1, X5")
+        self.emit("B.EQ __mul_one")
         self.emit(f"ADD X2, {ZR}, {ZR}")
         self.emit(f"ADD X3, X0, {ZR}")
         self.emit(f"ADD X4, X1, {ZR}")
-        self.emit("MOVZ X5, #0")                  # X5 = negate flag
-        # if multiplier < 0: X4 = -X4, X5 = 1
-        self.emit(f"CMP X4, {ZR}")
-        self.emit("B.GE __mul_loop")
-        self.emit(f"SUB X4, {ZR}, X4")
-        self.emit("MOVZ X5, #1")
+        self.emit("MOVZ X6, #32")
         self.emit("__mul_loop:")
-        self.emit("CBZ X4, __mul_done")
-        self.emit("ADD X2, X2, X3")               # product += multiplicand
-        self.emit("MOVZ X6, #1")
-        self.emit("SUB X4, X4, X6")               # counter--
-        self.emit("B __mul_loop")
+        self.emit("AND X0, X4, X5")
+        self.emit("CBZ X0, __mul_skip")
+        self.emit("ADD X2, X2, X3")
+        self.emit("__mul_skip:")
+        self.emit("ADD X3, X3, X3")
+        self.emit("ADD X5, X5, X5")
+        # Positive multipliers stop once no higher set bits remain.
+        self.emit(f"CMP X4, {ZR}")
+        self.emit("B.LT __mul_keep_going")
+        self.emit("CMP X5, X4")
+        self.emit("B.GT __mul_done")
+        self.emit("__mul_keep_going:")
+        self.emit("SUB X6, X6, #1")
+        self.emit("CBNZ X6, __mul_loop")
         self.emit("__mul_done:")
         self.emit(f"ADD X0, X2, {ZR}")
-        self.emit("CBZ X5, __mul_ret")
-        self.emit(f"SUB X0, {ZR}, X0")            # apply sign
-        self.emit("__mul_ret:")
+        self.emit("RET")
+        self.emit("__mul_zero:")
+        self.emit(f"ADD X0, {ZR}, {ZR}")
+        self.emit("RET")
+        self.emit("__mul_one:")
         self.emit("RET")
 
     def _emit_divmod_routine(self) -> None:

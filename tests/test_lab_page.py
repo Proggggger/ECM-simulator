@@ -74,6 +74,23 @@ class TestLabPage(unittest.TestCase):
                       "name: 'CF', on: null", "name: 'C', on: null"):
             self.assertIn(token, js)
 
+    def test_compiler_mode_round_trip_preserves_both_editor_buffers(self):
+        """Source (C) must not reuse the asm/hex textarea contents.
+
+        The same textarea backs all three Program modes, so compiler_tab.js
+        needs an explicit asm/hex buffer; otherwise entering C shows assembly
+        and leaving C blanks the asm/hex tabs before the first compile.
+        """
+        with open(os.path.join(ROOT, "ui", "static", "js", "compiler_tab.js")) as f:
+            js = f.read()
+        for token in ("let lastAssemblyBuffer = null",
+                      "if (p.value.trim()) lastAssemblyBuffer = p.value",
+                      "p.value = DEMO_C",
+                      "p.value = lastAssemblyBuffer != null",
+                      "assemblyBuffer: lastAssemblyBuffer",
+                      "state.assemblyBuffer"):
+            self.assertIn(token, js)
+
     def test_page_cross_links_resolve(self):
         """Whatever url_for picked, the emitted links must actually serve."""
         with app.test_request_context():

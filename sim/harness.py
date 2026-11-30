@@ -37,6 +37,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from sim.runner_v2 import run_simulation
+from sim.components.memory.dmem import INPUT_ADDR
 from sim.assembler import assemble as _assemble
 from sim.isa.riscv.config import RISCV, RV32E, RV32EM, RV32IM
 from sim.isa.arm.config import ARM
@@ -150,6 +151,36 @@ def resolve_preset(isa: Optional[str] = None, model: Optional[str] = None,
     if key not in PRESETS:
         raise HarnessError(f"Unknown preset '{key}' (available: {sorted(PRESETS)})")
     return key
+
+
+def parse_initial_input(value) -> Optional[int]:
+    """Parse a signed decimal or hexadecimal 32-bit input value."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise HarnessError("initial_input must be a decimal or hexadecimal integer")
+    if isinstance(value, str):
+        text = value.strip()
+        if not re.fullmatch(r"[+-]?(?:0[xX][0-9a-fA-F]+|[0-9]+)", text):
+            raise HarnessError("initial_input must be a decimal or hexadecimal integer")
+        base = 16 if "x" in text.lower() else 10
+        try:
+            value = int(text, base)
+        except ValueError as exc:
+            raise HarnessError("initial_input must be a decimal or hexadecimal integer") from exc
+    elif not isinstance(value, int):
+        raise HarnessError("initial_input must be a decimal or hexadecimal integer")
+    if not -0x8000_0000 <= value <= 0xFFFF_FFFF:
+        raise HarnessError("initial_input must fit in 32 bits")
+    return value & 0xFFFF_FFFF
+
+
+def seed_initial_input(cpu, value: Optional[int]) -> None:
+    """Place a parsed input value in the reserved Core-C memory word."""
+    if value is None:
+        return
+    dmem = cpu.components["dmem"]
+    dmem._mem[(INPUT_ADDR >> 2) % len(dmem._mem)] = value & 0xFFFF_FFFF
 
 
 def build_cpu(preset_key: str, program: list[int], *, branch_predictor=None,
@@ -335,7 +366,8 @@ def simulate(isa: Optional[str] = None, model: Optional[str] = None, *,
              preset: Optional[str] = None, program=None, asm: Optional[str] = None,
              cycles: int = 20, branch_predictor=None, prediction_stage: str = "id",
              num_lanes: int = 2, include_reset: bool = True, cycle_costs=None,
-             devices=None, until_stable: bool = False) -> SimResult:
+             devices=None, until_stable: bool = False,
+             initial_input=None) -> SimResult:
     """Build + run a simulation and return a SimResult.
 
     Program source (pick one; defaults to the ISA demo program):
@@ -346,7 +378,10 @@ def simulate(isa: Optional[str] = None, model: Optional[str] = None, *,
     ``devices`` enables the memory-mapped-I/O bus: pass a request-style dict
     (``{"script": [...], "timer_clock": "commits"}``), ``True`` for defaults,
     or an existing :class:`sim.components.devices.DeviceBank`.
+    ``initial_input`` seeds the Core-C ``input()`` word with a signed decimal
+    or hexadecimal 32-bit value before the first cycle.
     """
+    initial_input = parse_initial_input(initial_input)
     key = resolve_preset(isa, model, preset)
     isa = PRESETS[key]["isa"]
     model = PRESETS[key]["model"]
@@ -362,6 +397,7 @@ def simulate(isa: Optional[str] = None, model: Optional[str] = None, *,
     cpu = build_cpu(key, prog, branch_predictor=branch_predictor,
                     prediction_stage=prediction_stage, num_lanes=num_lanes,
                     cycle_costs=cycle_costs, devices=devices)
+    seed_initial_input(cpu, initial_input)
     bank = getattr(cpu, "device_bank", None)
     states = run_simulation(cpu, num_cycles=cycles, include_reset=include_reset,
                             until_stable=until_stable, device_bank=bank)

@@ -249,7 +249,8 @@ class TestTopologyShape:
 # ============================================================================
 # 5. /simulate — the per-cycle contract, across all 36 presets
 # ============================================================================
-SIMULATE_KEYS = {"preset", "isa", "model", "reg_names", "program_format", "cycles"}
+SIMULATE_KEYS = {"preset", "isa", "model", "reg_names", "program_format",
+                 "cycles", "console_events"}
 
 
 class TestSimulateShape:
@@ -274,6 +275,7 @@ class TestSimulateShape:
         assert data["model"] == PRESETS[preset]["model"]
         assert data["program_format"] == ISA_CONFIGS[data["isa"]].program_format
         assert data["reg_names"] == ISA_CONFIGS[data["isa"]].register_names()
+        assert data["console_events"] == []
 
     @pytest.mark.parametrize("preset", ALL_PRESETS)
     def test_cycle_count_and_monotonic_cycle_tag(self, client, preset):

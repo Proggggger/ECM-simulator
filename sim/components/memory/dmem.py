@@ -1,5 +1,9 @@
 from sim.component.base import ComponentBase, Port
 
+# Reserved Core-C console cells, shared by code generation, seeding, and tracing.
+INPUT_ADDR = 2036
+PRINT_ADDR = 2040
+
 # Per-cycle state emits a dense window of the LOW region (globals/arrays) plus a
 # sparse map of the non-zero words above it (where the software stack lives). A
 # large memory (64 KB = 16384 words) would otherwise bloat every snapshot by

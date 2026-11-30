@@ -126,6 +126,28 @@ body::before {
     color: var(--text-muted);
 }
 .runbar__field input { width: 70px; }
+.runbar__field--input input { width: 112px; font-family: var(--font-mono); }
+.runbar__field input:invalid { border-color: var(--rose); }
+
+/* Core-C console window */
+#btn-console.is-active { color: var(--teal); border-color: var(--teal); }
+.console-window { z-index: 330; }
+.console-body { padding: 0; background: #0b0f15; }
+.console-output {
+    min-height: 100%;
+    padding: 10px 12px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.7;
+}
+.console__empty, .console__pending { color: var(--text-dim); }
+.console__pending { font-style: italic; }
+.console__line { display: flex; gap: 10px; }
+.console__cycle { flex: none; min-width: 76px; color: var(--text-dim); }
+.console__val { color: var(--green); }
+.console__line--latest .console__val { color: var(--teal); }
+body.console-dragging { user-select: none; cursor: grabbing; }
+body.console-dragging .console-window__header { cursor: grabbing; }
 .runbar__field input[type="number"]:disabled { opacity: 0.55; }
 
 /* -- Selectors ----------------------------------------------------- */
