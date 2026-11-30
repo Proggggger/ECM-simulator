@@ -150,6 +150,112 @@ body.console-dragging { user-select: none; cursor: grabbing; }
 body.console-dragging .console-window__header { cursor: grabbing; }
 .runbar__field input[type="number"]:disabled { opacity: 0.55; }
 
+/* -- Help menu ----------------------------------------------------- */
+.help-menu { position: relative; display: inline-flex; }
+.help-menu.open #btn-help { color: var(--teal); border-color: var(--teal); }
+/* Body-level fixed popover: keeps the menu above every page layer and out of
+   the header's backdrop-filter stacking context. JS sets top/left. */
+.help-menu__list {
+    position: fixed;
+    min-width: 220px;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    z-index: 2000;
+}
+.help-menu__list[hidden] { display: none; }
+.help-menu__item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    padding: 7px 10px;
+    border: none;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 0.8rem;
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--transition);
+}
+.help-menu__item:hover:not(:disabled) { background: var(--bg-hover); }
+.help-menu__hint, .help-menu__soon {
+    font-size: 0.66rem;
+    color: var(--text-dim);
+}
+.help-menu__item--disabled { opacity: 0.5; cursor: default; }
+
+/* -- Program Help floating window --------------------------------- */
+.help-window { z-index: 320; }
+.help-window .device-window__header h2 { margin-right: auto; }
+.help-lang-label {
+    font-size: 0.66rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+}
+.help-lang {
+    max-width: 170px;
+    padding: 3px 6px;
+    font-size: 0.7rem;
+    background: var(--bg-elevated);
+    color: var(--text);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius);
+}
+.help-lang:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+.help-loading {
+    color: var(--text-dim);
+    font-style: italic;
+}
+.help-body {
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    line-height: 1.55;
+    color: var(--text-muted);
+}
+.help-section { margin-bottom: 14px; }
+.help-section:last-child { margin-bottom: 0; }
+.help-section h3 {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+    margin-bottom: 5px;
+}
+.help-section ol, .help-section ul {
+    margin: 0;
+    padding-left: 18px;
+}
+.help-section li { margin-bottom: 3px; }
+.help-section p { margin: 4px 0 0; }
+.help-section strong { color: var(--text); }
+.help-section code {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    color: var(--teal);
+}
+.help-section kbd {
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    padding: 1px 4px;
+    border: 1px solid var(--border-light);
+    border-radius: 3px;
+    background: var(--bg-elevated);
+}
+body.program-help-dragging { user-select: none; cursor: grabbing; }
+body.program-help-dragging .help-window .device-window__header { cursor: grabbing; }
+
 /* -- Selectors ----------------------------------------------------- */
 .cpu-sim__selector {
     display: flex;
@@ -1694,6 +1800,15 @@ body.fullmem-dragging .fullmem-window__header { cursor: grabbing; }
     font-weight: 700;
     color: var(--text);
 }
+.detail-panel__tools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.detail-panel__tools .help-lang {
+    max-width: 108px;
+    padding: 2px 5px;
+}
 .detail-panel__body {
     flex: 1;
     overflow-y: auto;
@@ -1758,6 +1873,93 @@ body.fullmem-dragging .fullmem-window__header { cursor: grabbing; }
 }
 .detail-table tr.detail-row--changed td {
     background: var(--accent-glow);
+}
+
+/* Component help block (rendered after the live state data) */
+.detail-help {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+}
+.detail-help__name {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 4px;
+}
+.detail-help__summary {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    line-height: 1.5;
+    margin: 0 0 10px;
+}
+.detail-help__ports {
+    margin-bottom: 10px;
+}
+.detail-help__port-group {
+    margin-bottom: 8px;
+}
+.detail-help__port-label {
+    font-size: 0.64rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    margin-bottom: 4px;
+}
+.detail-help__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+.detail-help__chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    background: var(--bg-hover);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-size: 0.68rem;
+}
+.detail-help__chip code {
+    font-family: var(--font-mono);
+    color: var(--text);
+}
+.detail-help__chip-width {
+    color: var(--text-muted);
+    font-size: 0.6rem;
+}
+.detail-help__chip-count {
+    color: var(--accent);
+    font-size: 0.62rem;
+}
+.detail-help__how-title {
+    font-size: 0.64rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+    margin-bottom: 4px;
+}
+.detail-help__how p {
+    margin: 0;
+    font-size: 0.78rem;
+    color: var(--text);
+    line-height: 1.55;
+}
+.detail-help__how code {
+    font-family: var(--font-mono);
+    color: var(--accent);
+}
+.detail-help__missing,
+.detail-help__ports-unavailable {
+    margin: 0;
+    font-size: 0.76rem;
+    color: var(--text-muted);
+}
+.detail-help__port-label code,
+.detail-help__summary code {
+    font-family: var(--font-mono);
+    color: var(--accent);
 }
 
 /* IMEM fetch highlight */

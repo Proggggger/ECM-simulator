@@ -302,6 +302,16 @@ int main() {
         if (stagesPanel) stagesPanel.style.display = 'none';
     }
 
+    // Discard every editor buffer (the Clear button). Without this, switching
+    // modes would restore the C source or compiled asm the user just deleted.
+    function clearBuffers() {
+        lastCSource = null;
+        lastCompiledAsm = null;
+        lastAssemblyBuffer = null;
+        lastResult = null;
+        if (stagesPanel) stagesPanel.style.display = 'none';
+    }
+
     // Identity of the program currently under the Run button, used to drop
     // stale cycle-indexed device input when the program changes. In C mode the
     // editor holds C; after Compile & Run it holds the compiled asm, and the
@@ -352,5 +362,6 @@ int main() {
     }
 
     window.CompilerTab = { init, onEnterMode, onLeaveMode, compileAndRun,
-                           loadSource, sourceIdentity, snapshot, restore };
+                           loadSource, clearBuffers, sourceIdentity, snapshot,
+                           restore };
 })();

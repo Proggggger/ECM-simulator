@@ -71,7 +71,9 @@
                 <button id="btn-run" class="btn btn--primary">Run</button>
                 <button id="btn-console" class="btn btn--ghost" title="Core-C print() output" aria-expanded="false">Console</button>
                 <button id="btn-devices" class="btn btn--ghost" title="Memory-mapped devices (display, SEG7, keyboard, buttons, timers, sound, interrupts)">Devices</button>
-                <button id="btn-cheatsheet" class="btn btn--ghost" title="Instruction Reference">?</button>
+                <div class="help-menu" id="help-menu">
+                    <button id="btn-help" class="btn btn--ghost" title="Help" aria-haspopup="menu" aria-expanded="false">?</button>
+                </div>
                 <a id="btn-lab" href="{{ url_for('program_lab') }}" class="btn btn--ghost" title="Program Lab: the compiler-first Translation Bench (Core-C &rarr; assembly, cross-machine race)" style="text-decoration:none">Lab &#8599;</a>
             </div>
         </header>
@@ -150,6 +152,7 @@
                         <button id="btn-load-example" class="btn btn--sm" title="Load example program">Load Example</button>
                         <button id="btn-compare" class="btn btn--sm" title="Run this program to completion on every execution model (and, for Core-C, every ISA) and compare cycle counts">Compare</button>
                         <button id="btn-copy-code" class="btn--copy" title="Copy code to clipboard">Copy</button>
+                        <button id="btn-clear-code" class="btn btn--sm" title="Clear the program editor (and any compiled buffer)">Clear</button>
                     </div>
                     <div id="compiler-stages" class="compiler-stages" style="display:none">
                         <div class="compiler-stages__tabs">
@@ -416,7 +419,11 @@
         <div id="comp-detail-panel" class="detail-panel">
             <div class="detail-panel__header">
                 <h2 id="detail-panel-title">Component</h2>
-                <button id="btn-close-detail" class="btn btn--ghost">&times;</button>
+                <div class="detail-panel__tools">
+                    <label id="detail-help-lang-label" class="help-lang-label" for="detail-help-lang">Language</label>
+                    <select id="detail-help-lang" class="help-lang" title="Help language"></select>
+                    <button id="btn-close-detail" class="btn btn--ghost">&times;</button>
+                </div>
             </div>
             <div id="detail-panel-content" class="detail-panel__body"></div>
         </div>
@@ -509,6 +516,20 @@
             </div>
         </div>
 
+        <!-- Program Help: generic simulator usage, opened from the Help menu.
+             Content is rendered from /program-help so it can be translated. -->
+        <div id="program-help-window" class="device-window help-window" style="left:360px;top:110px;width:520px;height:520px" aria-label="Program help">
+            <div class="device-window__header" data-help-drag>
+                <h2 id="program-help-title">Program Help</h2>
+                <label id="program-help-lang-label" class="help-lang-label" for="program-help-lang">Language</label>
+                <select id="program-help-lang" class="help-lang" title="Help language"></select>
+                <button id="btn-close-program-help" class="device-window__close" title="Close">&times;</button>
+            </div>
+            <div id="program-help-body" class="device-window__body help-body" role="document">
+                <p class="help-loading">Loading help…</p>
+            </div>
+        </div>
+
         <!-- Devices launcher: one floating window per device -->
         <div id="device-launcher" class="device-launcher" hidden>
             <h2>Devices</h2>
@@ -582,6 +603,24 @@
             </div>
             <div class="device-window__body" data-body></div>
         </div>
+    </div>
+
+    <!-- Help submenu lives outside the header: the header's backdrop-filter
+         creates a stacking context, so a nested popover would be painted
+         under the page. Positioned fixed to the trigger from JS. -->
+    <div id="help-menu-list" class="help-menu__list" role="menu" hidden>
+        <button id="help-instructions" class="help-menu__item" role="menuitem">
+            <span data-help-label="instruction_help">Instruction Help</span>
+            <span class="help-menu__hint" data-help-label="instruction_help_hint">Mnemonics &amp; syntax</span>
+        </button>
+        <button id="help-program" class="help-menu__item" role="menuitem">
+            <span data-help-label="program_help">Program Help</span>
+            <span class="help-menu__hint" data-help-label="program_help_hint">Using the simulator</span>
+        </button>
+        <button id="help-tour" class="help-menu__item help-menu__item--disabled" role="menuitem" disabled title="Guided tour coming soon">
+            <span data-help-label="tour">Tour</span>
+            <span class="help-menu__soon" data-help-label="tour_soon">Coming soon</span>
+        </button>
     </div>
 
     <!-- Program Lab handoff: /lab stores a one-shot payload ("Open in

@@ -1,0 +1,314 @@
+{
+  "meta": {
+    "code": "en",
+    "name": "English",
+    "native_name": "English"
+  },
+  "ui": {
+    "title": "Program Help",
+    "language_label": "Language",
+    "loading": "Loading help…"
+  },
+  "menu": {
+    "instruction_help": "Instruction Help",
+    "instruction_help_hint": "Mnemonics & syntax",
+    "program_help": "Program Help",
+    "program_help_hint": "Using the simulator",
+    "tour": "Tour",
+    "tour_soon": "Coming soon"
+  },
+  "components_ui": {
+    "title": "What this component does",
+    "language_label": "Language",
+    "inputs": "Inputs",
+    "outputs": "Outputs",
+    "how_it_works": "How it works",
+    "missing": "No description is available for this component yet.",
+    "ports_unavailable": "Port details are not available for this diagram."
+  },
+  "components": {
+    "alu": {
+      "name": "Arithmetic Logic Unit (ALU)",
+      "summary": "Computes integer arithmetic, logic operations, and comparisons from two operands.",
+      "how": "The decoder selects an operation through <code>op</code>; the ALU applies it to <code>a</code> and <code>b</code> and drives <code>result</code>, together with <code>zero</code> (result is zero) and <code>overflow</code> (signed overflow) flags that branches consume."
+    },
+    "alu_mux": {
+      "name": "ALU Input Mux",
+      "summary": "Chooses the operands that reach the ALU.",
+      "how": "<code>alu_a</code> is either the first register value or the program counter (<code>use_pc</code>); <code>alu_b</code> is either the second register value or the immediate (<code>alu_src</code>)."
+    },
+    "alu_out": {
+      "name": "ALU Result Latch",
+      "summary": "Multicycle latch that holds the ALU result between phases.",
+      "how": "Captures <code>data_in</code> on the clock edge while <code>enable</code> is asserted, so the result is not recomputed in every phase."
+    },
+    "bpred": {
+      "name": "Branch Predictor",
+      "summary": "Predicts whether a control instruction is taken and where it jumps, so fetch can keep going before the branch resolves.",
+      "how": "The prediction is trained through the update ports (<code>update_en</code>, <code>actual</code>, <code>update_target</code>) after resolution. The default preset always predicts not-taken."
+    },
+    "branch": {
+      "name": "Branch Resolution",
+      "summary": "Computes the next PC, evaluates the branch condition, and reports whether the prediction was correct.",
+      "how": "Builds the target from <code>pc</code>/<code>imm</code>, tests the condition using the ALU flags, and raises <code>mispredict</code> when the prediction was wrong. <code>stall</code> holds fetch while a branch or load is still pending."
+    },
+    "branch_alu": {
+      "name": "Branch ALU",
+      "summary": "A separate ALU in the out-of-order model that handles branch addresses and comparisons.",
+      "how": "Resolves branch targets and conditions without occupying the main execution ALU, so ordinary and control instructions can run in parallel."
+    },
+    "cdb_val": {
+      "name": "CDB Value Select",
+      "summary": "Picks the value a completing instruction places on the common data bus (CDB).",
+      "how": "Loads put <code>mem_value</code> (loaded data) on the bus; everything else puts <code>alu_value</code>. Dependent instructions receive this value."
+    },
+    "committed_flags": {
+      "name": "Committed Flags",
+      "summary": "Architectural flags register that is updated only at commit.",
+      "how": "Speculative flag writes never become visible: <code>result</code> and <code>overflow</code> are captured on the clock edge when <code>commit_write_flags</code> is asserted, and <code>zero</code> is derived from <code>result</code>."
+    },
+    "cyc_ctrl": {
+      "name": "Cycle Budget Controller",
+      "summary": "Configurable-model controller that models the extra cycles of memory and control operations.",
+      "how": "Holds multi-cycle instructions with <code>stall</code> until their cycle budget is spent, then asserts <code>commit</code>; instructions still retire in order."
+    },
+    "decode": {
+      "name": "Instruction Decoder",
+      "summary": "Turns the fetched instruction word into control signals.",
+      "how": "Extracts register addresses, the immediate, the ALU opcode, and the memory/branch/writeback enables. The decoder also rejects registers that are illegal for the ISA profile."
+    },
+    "dispatch_gate": {
+      "name": "Dispatch Gate (OR)",
+      "summary": "Combinational OR gate that folds two dispatch conditions into a single enable.",
+      "how": "Drives <code>out = a OR b</code>, allowing dispatch when at least one condition holds (for example lane or ROB readiness)."
+    },
+    "dmem": {
+      "name": "Data Memory",
+      "summary": "Load/store data memory.",
+      "how": "Reads <code>addr</code> combinationally; writes <code>wdata</code> to <code>waddr</code> on the clock edge when <code>wen</code>/<code>waddr_valid</code> is asserted. Memory-mapped devices are decoded before RAM. The superscalar model uses a multi-port variant."
+    },
+    "ex_mem": {
+      "name": "EX/MEM Pipeline Register",
+      "summary": "Carries the ALU result, store data, destination register, and control bits from EX to MEM.",
+      "how": "<code>stall</code> holds the contents and <code>flush</code> clears them after a mispredicted branch."
+    },
+    "fetch": {
+      "name": "Fetch Unit",
+      "summary": "Holds the program counter and supplies the instruction address.",
+      "how": "Drives <code>pc_out</code> to instruction memory and computes <code>pc4_out</code>, selecting the next PC (branch, prediction, interrupt, return) while respecting <code>stall</code>. The superscalar model fetches several instructions per cycle."
+    },
+    "flag_gate": {
+      "name": "Flag Gate (OR)",
+      "summary": "Combinational OR gate in the out-of-order flag path.",
+      "how": "Combines two flag ready/valid signals into one output, <code>out = a OR b</code>."
+    },
+    "flag_mux": {
+      "name": "Branch Flag Mux",
+      "summary": "Selects which flags reach the branch unit (ARM/x86).",
+      "how": "Based on <code>select</code>, forwards either the freshly computed ALU flags or the committed flag register as <code>zero</code>/<code>result</code>/<code>overflow</code>."
+    },
+    "flagset_gate": {
+      "name": "Flag-Set Gate (AND-NOT)",
+      "summary": "AND-NOT gate in the out-of-order flag path.",
+      "how": "Passes a flag write only when it is not suppressed: <code>out = a AND NOT b</code>."
+    },
+    "flags_reg": {
+      "name": "Flags Register",
+      "summary": "Stores the condition flags (zero, result, overflow).",
+      "how": "On the clock edge, when <code>write_flags</code> is asserted, the ALU flags are latched; the branch unit reads them in the ARM and x86 profiles."
+    },
+    "flags_select": {
+      "name": "Wide Flags Select",
+      "summary": "Merges flag writes from several superscalar lanes into one update.",
+      "how": "Collects the per-lane <code>write_flags_0/1</code> and flag values, giving priority to the newest lane, and produces single <code>*_out</code> signals."
+    },
+    "forwarding": {
+      "name": "Forwarding Unit",
+      "summary": "Resolves register hazards by forwarding results straight into the ALU operands.",
+      "how": "It detects register matches with EX/MEM and MEM/WB, sets the <code>forward_a</code>/<code>forward_b</code> select lines, and supplies the corrected operand values so the pipeline need not stall."
+    },
+    "gate_branch": {
+      "name": "Branch Gate",
+      "summary": "Lets a branch signal through only when its enabling condition holds.",
+      "how": "Computes <code>out = a AND b</code>, so a branch fires only when it is resolved and not stalled."
+    },
+    "gate_mem_wen": {
+      "name": "Memory Write Gate",
+      "summary": "Enables a memory write only for a valid store.",
+      "how": "Gates <code>wen</code> into RAM so stores happen only when the instruction is valid and the controller permits it, preventing stray writes during stalls."
+    },
+    "gate_reg_wen": {
+      "name": "Register Write Gate",
+      "summary": "Enables a register-file write only for instructions that should write back.",
+      "how": "Gates <code>wen</code> into the register file from the control signal, so unwanted results are never committed."
+    },
+    "hazard_det": {
+      "name": "Hazard Detector",
+      "summary": "Detects pipeline hazards and controls stalls and squashes.",
+      "how": "Stalls on load-use hazards and resolves cross-lane conflicts in the superscalar model, squashing dependent lanes (<code>partial_squash</code>, <code>squash_from</code>) and marking lane validity (<code>lane_valid_*</code>)."
+    },
+    "id_ex": {
+      "name": "ID/EX Pipeline Register",
+      "summary": "Carries decoded control signals and operands from ID to EX.",
+      "how": "<code>stall</code> holds the contents and <code>flush</code> clears them after a taken branch."
+    },
+    "if_id": {
+      "name": "IF/ID Pipeline Register",
+      "summary": "Carries the fetched instruction and PC from IF to ID.",
+      "how": "<code>stall</code> holds the contents; <code>flush</code>/<code>predict_flush</code> clear them when fetch is redirected."
+    },
+    "imem": {
+      "name": "Instruction Memory",
+      "summary": "Read-only memory that returns instructions for an address.",
+      "how": "Returns the word (or words) at <code>addr</code>. In superscalar mode it can supply several instructions per cycle (<code>data_0</code>, <code>data_1</code>)."
+    },
+    "ir": {
+      "name": "Instruction Register (IR)",
+      "summary": "Multicycle latch that holds the fetched instruction for the remaining steps.",
+      "how": "Frees instruction memory for reuse as data memory by keeping the instruction stable across phases."
+    },
+    "mc_ctrl": {
+      "name": "Multicycle Controller",
+      "summary": "Sequencer that walks an instruction through fetch, decode, execute, memory, and writeback phases.",
+      "how": "Asserting the latch, memory, and commit enables one phase at a time (<code>phase</code>, <code>*_latch</code>, <code>commit</code>), it drives the multicycle datapath."
+    },
+    "mem_wb": {
+      "name": "MEM/WB Pipeline Register",
+      "summary": "Carries the ALU result, loaded data, destination register, and writeback controls from MEM to WB.",
+      "how": "On the clock edge it passes its inputs to its outputs unless held by <code>stall</code>."
+    },
+    "pc4_add": {
+      "name": "PC + Length Adder",
+      "summary": "Computes <code>pc + instruction length</code> as the sequential next PC.",
+      "how": "Adds <code>pc</code> and <code>len</code> (4 for fixed-width ISAs, or a variable length on x86) to produce <code>out</code>."
+    },
+    "pc_latch": {
+      "name": "PC Latch",
+      "summary": "Keeps the program counter stable across the phases of a multicycle instruction.",
+      "how": "Captures <code>data_in</code> and produces <code>pc4_out</code> while <code>enable</code> is asserted, so the PC does not move mid-instruction."
+    },
+    "pc_src": {
+      "name": "PC Source Select",
+      "summary": "Selects the PC operand source in the out-of-order model.",
+      "how": "Chooses between <code>pc</code> and a register value (<code>reg_val</code>) and forwards readiness and tag information (<code>src_ready</code>, <code>src_tag</code>) for scheduling."
+    },
+    "predecode": {
+      "name": "x86 Predecoder",
+      "summary": "x86 decoder used by the multicycle and pipeline presets.",
+      "how": "Converts the variable-length byte stream into the shared control-signal set (registers, immediate, operation, and memory/branch enables)."
+    },
+    "rat": {
+      "name": "Register Alias Table",
+      "summary": "Maps architectural registers to physical tags and tracks readiness.",
+      "how": "Register renaming removes WAR/WAW hazards; on <code>flush</code> the table is restored to the architectural mapping."
+    },
+    "reg_a": {
+      "name": "Reg A Latch",
+      "summary": "Multicycle latch for the first register-file read value.",
+      "how": "Holds the first read value between decode and execute while <code>enable</code> is asserted."
+    },
+    "reg_b": {
+      "name": "Reg B Latch",
+      "summary": "Multicycle latch for the second register-file read value or store data.",
+      "how": "Holds the second read value between decode and execute while <code>enable</code> is asserted."
+    },
+    "regfile": {
+      "name": "Register File",
+      "summary": "Architectural register file with two read ports and one write port.",
+      "how": "Reads on <code>rs1</code>/<code>rs2</code> are combinational; <code>rd_data</code> is written to <code>rd_addr</code> on the clock edge when <code>wen</code> is asserted. The write becomes visible on the next cycle."
+    },
+    "rob": {
+      "name": "Reorder Buffer (ROB)",
+      "summary": "Tracks every in-flight instruction in program order for commit.",
+      "how": "It allocates tags at dispatch, accepts completion results, and retires them to architectural state in order. It reports <code>full</code>/<code>empty</code> and the store-pending mask."
+    },
+    "rs": {
+      "name": "Reservation Station (RS)",
+      "summary": "Holds dispatched instructions until their operands are ready.",
+      "how": "It captures operands from the CDB and wake-up tags, then issues the instruction for execution; <code>full</code> applies back-pressure."
+    },
+    "store_commit": {
+      "name": "Store Commit",
+      "summary": "Defers stores to commit so speculative stores never modify memory.",
+      "how": "Only a store retiring from the ROB (<code>commit_en</code> and <code>commit_is_store</code>) drives the <code>dmem_*</code> write ports."
+    },
+    "wb": {
+      "name": "Writeback Mux",
+      "summary": "Selects the value written back to the register file.",
+      "how": "Based on <code>sel</code>, it chooses the ALU result (<code>alu_in</code>), loaded memory data (<code>mem_in</code>), or <code>pc+4</code> for a link instruction."
+    }
+  },
+  "sections": [
+    {
+      "id": "quick_start",
+      "title": "Quick start",
+      "items": [
+        {"type": "step", "text": "Choose an <strong>ISA</strong> and an execution <strong>model</strong> in the header."},
+        {"type": "step", "text": "Write a program in the editor, or pick one from <strong>Load Example</strong>."},
+        {"type": "step", "text": "Press <strong>Run</strong> and step through the resulting cycles."}
+      ]
+    },
+    {
+      "id": "input_modes",
+      "title": "Program input modes",
+      "items": [
+        {"type": "bullet", "text": "<strong>Assembly</strong> — project mnemonics, one instruction per line; labels and comments are supported."},
+        {"type": "bullet", "text": "<strong>Hex</strong> — raw instruction words/bytes; the assembler output for the current program is preloaded."},
+        {"type": "bullet", "text": "<strong>Source (C)</strong> — write Core-C, then press <strong>Compile & Run</strong>. The compiler stages (source, tokens, AST, assembly) appear below the editor."},
+        {"type": "text", "text": "Each mode keeps its own buffer, so switching tabs never destroys your program."}
+      ]
+    },
+    {
+      "id": "running_time",
+      "title": "Running and time",
+      "items": [
+        {"type": "bullet", "text": "<strong>Cycles</strong> is the explicit run length; <strong>auto</strong> runs until the architectural state settles (registers and memory stop changing)."},
+        {"type": "bullet", "text": "<strong>Budget → Unlimited</strong> opens a live session that streams new cycles instead of re-simulating; <strong>full history</strong> keeps every cycle, while <strong>stream · 1/tick</strong> is faster and steps in chunks."},
+        {"type": "bullet", "text": "Drag the timeline to inspect any cycle. <kbd>←</kbd>/<kbd>→</kbd> step one cycle, <kbd>Space</kbd> plays or pauses."}
+      ]
+    },
+    {
+      "id": "inspecting_state",
+      "title": "Inspecting state",
+      "items": [
+        {"type": "bullet", "text": "The datapath diagram highlights active wires; click a component for details."},
+        {"type": "bullet", "text": "<strong>Registers</strong> and the <strong>flags</strong> panel (ARM/x86) show committed state at the selected cycle."},
+        {"type": "bullet", "text": "<strong>Memory</strong> supports search, follow, and a full-memory viewer with instruction/data tabs."},
+        {"type": "bullet", "text": "Pipeline, OoO, and superscalar models add stage/ROB/RS panels in the sidebar."}
+      ]
+    },
+    {
+      "id": "console_io",
+      "title": "Console and Core-C I/O",
+      "items": [
+        {"type": "bullet", "text": "<code>print(expr)</code> writes to a reserved memory word and appears in the <strong>Console</strong> window."},
+        {"type": "bullet", "text": "<code>input()</code> reads the numeric <strong>Input</strong> field (decimal or hex) into a reserved word before the first tick."},
+        {"type": "bullet", "text": "<code>peek(addr)</code> and <code>poke(addr, value)</code> reach fixed or MMIO addresses directly."}
+      ]
+    },
+    {
+      "id": "devices",
+      "title": "Devices",
+      "items": [
+        {"type": "text", "text": "<strong>Devices</strong> opens one floating window per memory-mapped peripheral (display, SEG7, keyboard, buttons, timers, sound, interrupts). Input is injected at the selected cycle and the trace is replayed, so stepping stays deterministic."}
+      ]
+    },
+    {
+      "id": "editing_examples",
+      "title": "Editing and examples",
+      "items": [
+        {"type": "bullet", "text": "<strong>Load Example</strong> offers ISA-specific assembly and Core-C samples, including device demos."},
+        {"type": "bullet", "text": "<strong>Copy</strong> copies the active program; <strong>Clear</strong> empties the editor in every mode; <strong>Compare</strong> highlights differences against the loaded example."},
+        {"type": "bullet", "text": "The expand button opens the editor full-screen."}
+      ]
+    },
+    {
+      "id": "more_help",
+      "title": "More help",
+      "items": [
+        {"type": "bullet", "text": "<strong>Instruction Help</strong> lists every mnemonic with syntax, operands, and examples; it can be translated with the language selector."},
+        {"type": "bullet", "text": "<strong>Lab</strong> opens the translation bench for comparing the same Core-C program across machines."}
+      ]
+    }
+  ]
+}

@@ -282,6 +282,27 @@ sticky). Labels must match `[A-Za-z_]\w*`; generated labels are `L_<base>_<n>`.
 Mnemonics are project-defined — check `sim/assembler/cheatsheet.py` and the
 example programs before inventing syntax.
 
+### Help locales (Program Help + component descriptions)
+
+`sim/help/` serves two translated surfaces from one set of
+`locales/<code>.json` files. Adding a language is one drop-in file with a
+`meta` block; no Python or registry edits (see `sim/help/locales/README.md`).
+
+- `GET /program-help?lang=<code>` — the floating Program Help window. Section
+  ids/order and item types come from `locales/en.json`; the payload also carries
+  the Help-menu labels.
+- `GET /component-help?lang=<code>` — per-component descriptions shown in the
+  datapath detail panel after the live state. Entries are keyed by component
+  *family* (`alu`, `regfile`, ...); the UI strips lane suffixes (`alu_0` ->
+  `alu`), and `en.json` must cover every family that appears in any preset
+  (enforced by the test suite). Input/output signal names are **not** in the
+  locale files — the UI reads them from `/topology` so they stay accurate
+  per model and need no translation.
+
+Both selectors share the saved `cpu_sim_lang`, and switching language in any
+surface reloads the others. Tests: `tests/test_program_help_locales.py`,
+`tests/test_component_help_locales.py`.
+
 ### Cache and GPU (in-progress areas)
 
 - Cache (`sim/components/memory/cache/`): observe-only works on all 36 presets;

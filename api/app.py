@@ -51,6 +51,7 @@ from sim.harness import (
 # ── Assembler ────────────────────────────────────────────────────
 from sim.assembler import assemble
 from sim.assembler.cheatsheet import get_help, UnknownLanguageError
+from sim.help import get_component_help, get_program_help
 
 # ── Core-C compiler ──────────────────────────────────────────────
 from sim.compiler import compile_c
@@ -1381,6 +1382,35 @@ def cheatsheet(isa_name: str):
         return jsonify({"error": str(exc)}), 400
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 404
+    return jsonify(data)
+
+
+@app.route("/program-help")
+def program_help():
+    """Generic simulator usage help, localized via ``?lang=<code>``.
+
+    Malformed or not-installed language codes are 400; English is the default
+    and the per-field fallback.
+    """
+    try:
+        data = get_program_help(request.args.get("lang"))
+    except UnknownLanguageError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(data)
+
+
+@app.route("/component-help")
+def component_help():
+    """Per-component descriptions for the datapath detail panel.
+
+    Localized via ``?lang=<code>``; unknown or malformed codes are 400. Inputs
+    and outputs are not part of this payload -- the UI reads them from
+    ``/topology`` so they stay accurate for every model.
+    """
+    try:
+        data = get_component_help(request.args.get("lang"))
+    except UnknownLanguageError as exc:
+        return jsonify({"error": str(exc)}), 400
     return jsonify(data)
 
 

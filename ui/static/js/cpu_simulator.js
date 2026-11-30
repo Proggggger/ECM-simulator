@@ -75,6 +75,8 @@ let consoleDrag = null;
 let detailPanelOpen = false;
 let detailCompId = null;
 let detailCompLabel = null;
+let componentHelpData = null;   // payload from GET /component-help
+let componentHelpLanguage = localStorage.getItem('cpu_sim_lang') || 'en';
 
 // ── DOM refs ─────────────────────────────────────────────────────
 const isaSel       = document.getElementById('isa-select');
@@ -168,7 +170,17 @@ const btnMemFollow  = document.getElementById('btn-mem-follow');
 const memInspector  = document.getElementById('mem-inspector');
 const memVisSlider  = document.getElementById('mem-visible-slider');
 const memVisCount   = document.getElementById('mem-visible-count');
-const btnCheatsheet= document.getElementById('btn-cheatsheet');
+const helpMenu      = document.getElementById('help-menu');
+const btnHelp       = document.getElementById('btn-help');
+const helpMenuList  = document.getElementById('help-menu-list');
+const helpInstructions = document.getElementById('help-instructions');
+const helpProgram   = document.getElementById('help-program');
+const programHelpWindow = document.getElementById('program-help-window');
+const btnCloseProgramHelp = document.getElementById('btn-close-program-help');
+const programHelpTitle = document.getElementById('program-help-title');
+const programHelpBody = document.getElementById('program-help-body');
+const programHelpLangSel = document.getElementById('program-help-lang');
+const programHelpLangLbl = document.getElementById('program-help-lang-label');
 const cheatPanel   = document.getElementById('cheatsheet-panel');
 const cheatOverlay = document.getElementById('cheatsheet-overlay');
 const cheatContent = document.getElementById('cheatsheet-content');
@@ -238,6 +250,8 @@ const detailOverlay= document.getElementById('detail-overlay');
 const detailTitle  = document.getElementById('detail-panel-title');
 const detailContent= document.getElementById('detail-panel-content');
 const btnCloseDetail= document.getElementById('btn-close-detail');
+const detailLangSel = document.getElementById('detail-help-lang');
+const detailLangLabel = document.getElementById('detail-help-lang-label');
 const btnLoadExample  = document.getElementById('btn-load-example');
 const exampleOverlay  = document.getElementById('example-overlay');
 const exampleContent  = document.getElementById('example-modal-content');
@@ -611,8 +625,234 @@ btnMemToggle.addEventListener('click', () =>
 // Restore prior choice; default collapsed when unset.
 setMemCollapsed(localStorage.getItem('cpu_sim_mem_collapsed') !== '0');
 
+// ── Help menu (Instruction Help / Program Help / Tour) ──────────
+// The list is a body-level fixed popover (see the template) so it renders
+// above the page; anchor it to the trigger button whenever it opens.
+function positionHelpMenu() {
+    if (!helpMenuList || helpMenuList.hidden || !btnHelp) return;
+    const r = btnHelp.getBoundingClientRect();
+    const w = helpMenuList.offsetWidth;
+    const h = helpMenuList.offsetHeight;
+    const left = Math.min(Math.max(4, r.right - w), Math.max(4, window.innerWidth - w - 4));
+    let top = r.bottom + 6;
+    if (top + h > window.innerHeight - 4) top = Math.max(4, r.top - h - 6);
+    helpMenuList.style.left = left + 'px';
+    helpMenuList.style.top = top + 'px';
+    helpMenuList.style.right = 'auto';
+    helpMenuList.style.bottom = 'auto';
+}
+
+function setHelpMenu(open) {
+    if (!helpMenuList || !btnHelp) return;
+    helpMenuList.hidden = !open;
+    btnHelp.setAttribute('aria-expanded', String(open));
+    helpMenu.classList.toggle('open', open);
+    if (open) positionHelpMenu();
+}
+
+if (btnHelp && helpMenuList) {
+    btnHelp.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setHelpMenu(helpMenuList.hidden);
+    });
+    if (helpInstructions) {
+        helpInstructions.addEventListener('click', () => {
+            setHelpMenu(false);
+            toggleCheatsheet(true);
+        });
+    }
+    if (helpProgram) {
+        helpProgram.addEventListener('click', () => {
+            setHelpMenu(false);
+            setProgramHelpOpen(true);
+        });
+    }
+    document.addEventListener('click', (e) => {
+        if (!helpMenuList.hidden
+                && !helpMenu.contains(e.target)
+                && !helpMenuList.contains(e.target)) {
+            setHelpMenu(false);
+        }
+    });
+    window.addEventListener('resize', positionHelpMenu);
+    window.addEventListener('scroll', positionHelpMenu, true);
+}
+
+// ── Program Help floating window ────────────────────────────────
+let programHelpOpen = false;
+let programHelpDrag = null;
+let programHelpZ = 320;
+
+function bringProgramHelpFront() {
+    if (!programHelpWindow) return;
+    programHelpWindow.style.zIndex = String(++programHelpZ);
+}
+
+function clampProgramHelpWindow() {
+    if (!programHelpWindow) return;
+    const r = programHelpWindow.getBoundingClientRect();
+    const maxX = Math.max(4, window.innerWidth - r.width - 6);
+    const maxY = Math.max(4, window.innerHeight - r.height - 6);
+    programHelpWindow.style.left = Math.min(maxX, Math.max(4, r.left)) + 'px';
+    programHelpWindow.style.top = Math.min(maxY, Math.max(4, r.top)) + 'px';
+    programHelpWindow.style.right = 'auto';
+    programHelpWindow.style.bottom = 'auto';
+}
+
+function setProgramHelpOpen(open) {
+    if (!programHelpWindow) return;
+    programHelpOpen = open;
+    programHelpWindow.classList.toggle('open', open);
+    if (open) {
+        bringProgramHelpFront();
+        clampProgramHelpWindow();
+    }
+}
+
+// Program Help content is localized by GET /program-help; the same payload
+// carries the Help-menu labels, so the whole help surface follows one language.
+const HELP_ALLOWED_TAG = /&lt;(\/?)(strong|em|code|kbd)&gt;/g;
+let programHelpLanguage = localStorage.getItem('cpu_sim_lang') || 'en';
+
+// Escape everything, then re-enable only the four tags translators may use.
+function renderHelpMarkup(text) {
+    return escapeCheatsheetHtml(text).replace(HELP_ALLOWED_TAG, '<$1$2>');
+}
+
+function renderProgramHelp(data) {
+    if (!programHelpBody) return;
+    const sections = Array.isArray(data.sections) ? data.sections : [];
+    let html = '';
+    for (const section of sections) {
+        html += `<section class="help-section"><h3>${escapeCheatsheetHtml(section.title || '')}</h3>`;
+        let list = null;
+        for (const item of (section.items || [])) {
+            const listTag = item.type === 'step' ? 'ol'
+                : item.type === 'bullet' ? 'ul' : null;
+            if (listTag !== list) {
+                if (list) html += `</${list}>`;
+                if (listTag) html += `<${listTag}>`;
+                list = listTag;
+            }
+            if (listTag) html += `<li>${renderHelpMarkup(item.text || '')}</li>`;
+            else html += `<p>${renderHelpMarkup(item.text || '')}</p>`;
+        }
+        if (list) html += `</${list}>`;
+        html += '</section>';
+    }
+    const loading = (data.ui && data.ui.loading) || 'Loading help…';
+    programHelpBody.innerHTML = html
+        || `<p class="help-loading">${escapeCheatsheetHtml(loading)}</p>`;
+}
+
+function populateProgramHelpLanguages(languages, current) {
+    if (!programHelpLangSel || !Array.isArray(languages)) return;
+    const signature = languages.map(l => l.code).join(',');
+    if (programHelpLangSel.dataset.signature !== signature) {
+        programHelpLangSel.innerHTML = '';
+        for (const l of languages) {
+            const opt = document.createElement('option');
+            opt.value = l.code;
+            opt.textContent = (l.native_name && l.native_name !== l.name)
+                ? `${l.name} (${l.native_name})` : (l.name || l.code);
+            programHelpLangSel.appendChild(opt);
+        }
+        programHelpLangSel.dataset.signature = signature;
+    }
+    programHelpLangSel.value = current || 'en';
+}
+
+function applyProgramHelp(data) {
+    const ui = data.ui || {};
+    const menu = data.menu || {};
+    if (programHelpTitle) programHelpTitle.textContent = ui.title || 'Program Help';
+    if (programHelpLangLbl) {
+        programHelpLangLbl.textContent = ui.language_label || 'Language';
+    }
+    document.querySelectorAll('[data-help-label]').forEach((el) => {
+        const label = menu[el.dataset.helpLabel];
+        if (label) el.textContent = label;
+    });
+    populateProgramHelpLanguages(data.languages, data.language);
+    renderProgramHelp(data);
+}
+
+async function loadProgramHelp(lang) {
+    const requested = lang || programHelpLanguage;
+    try {
+        const res = await fetch(`${API}/program-help?lang=${encodeURIComponent(requested)}`);
+        const data = await res.json();
+        if (data.error) {
+            // One English retry (mirrors loadCheatsheet). Do not persist the
+            // fallback: the saved language may still work for other help.
+            if (res.status === 400 && requested !== 'en') {
+                return loadProgramHelp('en');
+            }
+            console.error('Program help error:', data.error);
+            return;
+        }
+        programHelpLanguage = data.language || 'en';
+        applyProgramHelp(data);
+    } catch (e) {
+        console.error('Program help load failed:', e);
+    }
+}
+
+if (programHelpLangSel) {
+    programHelpLangSel.addEventListener('change', () => {
+        const lang = programHelpLangSel.value || 'en';
+        programHelpLanguage = lang;
+        cheatsheetLang = lang;
+        componentHelpLanguage = lang;
+        localStorage.setItem('cpu_sim_lang', lang);
+        // Keep the other help surfaces on the same language.
+        loadProgramHelp(lang);
+        loadCheatsheet();
+        loadComponentHelp(lang);
+    });
+}
+
+loadProgramHelp();
+
+if (programHelpWindow) {
+    if (btnCloseProgramHelp) {
+        btnCloseProgramHelp.addEventListener('click', () => setProgramHelpOpen(false));
+    }
+    programHelpWindow.addEventListener('pointerdown', bringProgramHelpFront);
+    const helpHeader = programHelpWindow.querySelector('[data-help-drag]');
+    if (helpHeader) {
+        helpHeader.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 || e.target.closest('button, input, label')) return;
+            const r = programHelpWindow.getBoundingClientRect();
+            programHelpWindow.style.left = r.left + 'px';
+            programHelpWindow.style.top = r.top + 'px';
+            programHelpWindow.style.right = 'auto';
+            programHelpWindow.style.bottom = 'auto';
+            programHelpDrag = {dx: e.clientX - r.left, dy: e.clientY - r.top};
+            document.body.classList.add('program-help-dragging');
+            e.preventDefault();
+        });
+    }
+    document.addEventListener('pointermove', (e) => {
+        if (!programHelpDrag) return;
+        const r = programHelpWindow.getBoundingClientRect();
+        const maxX = Math.max(4, window.innerWidth - r.width - 4);
+        const maxY = Math.max(4, window.innerHeight - r.height - 4);
+        programHelpWindow.style.left = Math.min(maxX, Math.max(4, e.clientX - programHelpDrag.dx)) + 'px';
+        programHelpWindow.style.top = Math.min(maxY, Math.max(4, e.clientY - programHelpDrag.dy)) + 'px';
+    });
+    document.addEventListener('pointerup', () => {
+        if (!programHelpDrag) return;
+        programHelpDrag = null;
+        document.body.classList.remove('program-help-dragging');
+    });
+    document.addEventListener('pointercancel', () => {
+        programHelpDrag = null;
+        document.body.classList.remove('program-help-dragging');
+    });
+}
+
 // ── Cheat sheet ──────────────────────────────────────────────────
-btnCheatsheet.addEventListener('click', () => toggleCheatsheet(true));
 btnCloseCS.addEventListener('click', () => toggleCheatsheet(false));
 cheatOverlay.addEventListener('click', () => toggleCheatsheet(false));
 
@@ -713,6 +953,11 @@ if (cheatLang) {
         cheatsheetLang = cheatLang.value || 'en';
         localStorage.setItem('cpu_sim_lang', cheatsheetLang);
         loadCheatsheet();
+        // Keep Program Help and the detail-panel help on the same language.
+        programHelpLanguage = cheatsheetLang;
+        loadProgramHelp(programHelpLanguage);
+        componentHelpLanguage = cheatsheetLang;
+        loadComponentHelp(componentHelpLanguage);
     });
 }
 
@@ -2072,6 +2317,140 @@ fullMemNonzero.addEventListener('change', () => {
     if (cycleData.length) renderFullMem(cycleData[currentCycle]);
 });
 
+// ── Component help (localized description in the detail panel) ────
+// Signal names come from the live /topology payload, so inputs/outputs stay
+// accurate for every model; only the prose is translated.
+function componentFamily(compId) {
+    return String(compId || '').replace(/_\d+$/, '');
+}
+
+function populateComponentHelpLanguages(languages, current) {
+    if (!detailLangSel || !Array.isArray(languages)) return;
+    const signature = languages.map(l => l.code).join(',');
+    if (detailLangSel.dataset.signature !== signature) {
+        detailLangSel.innerHTML = '';
+        for (const l of languages) {
+            const opt = document.createElement('option');
+            opt.value = l.code;
+            opt.textContent = (l.native_name && l.native_name !== l.name)
+                ? `${l.name} (${l.native_name})` : (l.name || l.code);
+            detailLangSel.appendChild(opt);
+        }
+        detailLangSel.dataset.signature = signature;
+    }
+    detailLangSel.value = current || 'en';
+}
+
+async function loadComponentHelp(lang) {
+    const requested = lang || componentHelpLanguage;
+    try {
+        const res = await fetch(`${API}/component-help?lang=${encodeURIComponent(requested)}`);
+        const data = await res.json();
+        if (data.error) {
+            // One English retry, mirroring loadProgramHelp. Do not persist the
+            // fallback: the saved language may still work elsewhere.
+            if (res.status === 400 && requested !== 'en') {
+                return loadComponentHelp('en');
+            }
+            console.error('Component help error:', data.error);
+            return;
+        }
+        componentHelpData = data;
+        componentHelpLanguage = data.language || 'en';
+        const ui = data.ui || {};
+        if (detailLangLabel) detailLangLabel.textContent = ui.language_label || 'Language';
+        if (detailLangSel) detailLangSel.title = ui.language_label || 'Help language';
+        populateComponentHelpLanguages(data.languages, componentHelpLanguage);
+        if (detailPanelOpen && detailCompId && cycleData.length) {
+            renderDetailContent(detailCompId, cycleData[currentCycle]);
+        }
+    } catch (e) {
+        console.error('Component help load failed:', e);
+    }
+}
+
+function portsForComponent(compId) {
+    if (!topology || !Array.isArray(topology.nodes)) return null;
+    const family = componentFamily(compId);
+    let node = topology.nodes.find(n => n.id === compId);
+    if (!node) node = topology.nodes.find(n => n.id === family);
+    if (!node || !node.ports) return null;
+    const ins = new Map();
+    const outs = new Map();
+    for (const [name, port] of Object.entries(node.ports)) {
+        // Collapse per-lane duplicates (pc_in_0/pc_in_1 -> pc_in) so wide
+        // pipeline registers and multi-port memory stay readable.
+        const base = name.replace(/_\d+$/, '');
+        const target = port.direction === 'out' ? outs : ins;
+        const seen = target.get(base);
+        if (seen) seen.count += 1;
+        else target.set(base, { name: base, width: port.width, count: 1 });
+    }
+    return { ins: [...ins.values()], outs: [...outs.values()] };
+}
+
+function renderPortGroup(label, ports) {
+    if (!ports.length) return '';
+    let html = `<div class="detail-help__port-group"><div class="detail-help__port-label">${escapeCheatsheetHtml(label)}</div><div class="detail-help__chips">`;
+    for (const p of ports) {
+        const count = p.count > 1 ? `<span class="detail-help__chip-count">×${p.count}</span>` : '';
+        const width = (p.width && p.width !== 32) ? `<span class="detail-help__chip-width">${p.width}b</span>` : '';
+        html += `<span class="detail-help__chip"><code>${escapeCheatsheetHtml(p.name)}</code>${width}${count}</span>`;
+    }
+    html += '</div></div>';
+    return html;
+}
+
+function renderComponentHelp(compId) {
+    if (!componentHelpData) return '';
+    const ui = componentHelpData.ui || {};
+    const family = componentFamily(compId);
+    const entry = (componentHelpData.components || {})[family];
+
+    let html = '<div class="detail-help">';
+    html += `<div class="detail-section__title">${escapeCheatsheetHtml(ui.title || 'What this component does')}</div>`;
+    if (!entry) {
+        html += `<p class="detail-help__missing">${escapeCheatsheetHtml(ui.missing || '')}</p></div>`;
+        return html;
+    }
+
+    html += `<div class="detail-help__name">${escapeCheatsheetHtml(entry.name || family)}</div>`;
+    html += `<p class="detail-help__summary">${renderHelpMarkup(entry.summary || '')}</p>`;
+
+    const ports = portsForComponent(compId);
+    if (ports && (ports.ins.length || ports.outs.length)) {
+        html += '<div class="detail-help__ports">';
+        html += renderPortGroup(ui.inputs || 'Inputs', ports.ins);
+        html += renderPortGroup(ui.outputs || 'Outputs', ports.outs);
+        html += '</div>';
+    } else if (ui.ports_unavailable) {
+        html += `<p class="detail-help__ports-unavailable">${escapeCheatsheetHtml(ui.ports_unavailable)}</p>`;
+    }
+
+    if (entry.how) {
+        html += `<div class="detail-help__how"><div class="detail-help__how-title">${escapeCheatsheetHtml(ui.how_it_works || 'How it works')}</div>`;
+        html += `<p>${renderHelpMarkup(entry.how)}</p></div>`;
+    }
+    html += '</div>';
+    return html;
+}
+
+if (detailLangSel) {
+    detailLangSel.addEventListener('change', () => {
+        const lang = detailLangSel.value || 'en';
+        componentHelpLanguage = lang;
+        cheatsheetLang = lang;
+        programHelpLanguage = lang;
+        localStorage.setItem('cpu_sim_lang', lang);
+        // Keep every help surface on the same language.
+        loadComponentHelp(lang);
+        loadCheatsheet();
+        loadProgramHelp(lang);
+    });
+}
+
+loadComponentHelp();
+
 // ── Component detail panel ────────────────────────────────────────
 btnCloseDetail.addEventListener('click', () => closeDetailPanel());
 detailOverlay.addEventListener('click', () => closeDetailPanel());
@@ -2102,12 +2481,13 @@ function closeDetailPanel() {
 
 function renderDetailContent(compId, state) {
     const compState = state[compId];
+    let html = '';
     if (!compState) {
-        detailContent.innerHTML = '<p style="color:var(--text-muted)">No state data for this component.</p>';
+        html += '<p style="color:var(--text-muted)">No state data for this component.</p>';
+        html += renderComponentHelp(compId);
+        detailContent.innerHTML = html;
         return;
     }
-
-    let html = '';
 
     // Check for register array
     if (compState.registers && Array.isArray(compState.registers)) {
@@ -2175,6 +2555,7 @@ function renderDetailContent(compId, state) {
         html += '</div>';
     }
 
+    html += renderComponentHelp(compId);
     detailContent.innerHTML = html;
 }
 
@@ -3279,6 +3660,8 @@ document.addEventListener('keydown', e => {
     if (e.key === ' ') { e.preventDefault(); btnPlay.click(); }
     if (e.key === 'Escape') {
         if (detailPanelOpen) closeDetailPanel();
+        else if (programHelpOpen) setProgramHelpOpen(false);
+        else if (helpMenuList && !helpMenuList.hidden) setHelpMenu(false);
         else toggleCheatsheet(false);
     }
 });
@@ -3298,6 +3681,17 @@ document.getElementById('btn-copy-code').addEventListener('click', () => {
     navigator.clipboard.writeText(text).then(() => {
         flashCopied(document.getElementById('btn-copy-code'));
     });
+});
+
+document.getElementById('btn-clear-code').addEventListener('click', () => {
+    progInput.value = '';
+    hideProgramListing();
+    // Drop the C/asm buffers too, or a mode round-trip would restore the
+    // program that was just cleared.
+    if (typeof CompilerTab !== 'undefined' && CompilerTab.clearBuffers) {
+        CompilerTab.clearBuffers();
+    }
+    progInput.focus();
 });
 
 document.getElementById('btn-copy-regs').addEventListener('click', () => {
